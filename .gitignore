@@ -1,0 +1,21 @@
+### IntelliJ IDEA ###
+.idea/
+*.iml
+*.iws
+*.ipr
+
+### VS Code ###
+.vscode/
+
+### Temporary files ###
+*.tmp
+*.bak
+*.swp
+*~
+
+### Logs ###
+*.log
+
+### Operating System ###
+.DS_Store
+Thumbs.db
