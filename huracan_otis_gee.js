@@ -164,11 +164,48 @@ print('2. Estadísticos de dNBR en el AOI:', dNBR.reduceRegion({
 // TODO: exportar tablas a CSV.
 
 // ===== 6. VALIDACIÓN (S3_3 / sesion_3_3.js) ==================================
-// TODO: dibujar 30-50 puntos por clase fotointerpretados sobre PRE y POST,
-//       importaciones llamadas exactamente `puntosAfectado` y `puntosNoAfectado`.
-// TODO: matriz de confusión, exactitud global, kappa, exactitud del productor
-//       y del usuario, y análisis de errores.
-// (No hay producto de referencia estándar para huracanes: solo puntos.)
+var wcVal = ee.ImageCollection('ESA/WorldCover/v200').first().select('Map').clip(aoi);
+var esVegetacion = wcVal.eq(10).or(wcVal.eq(20)).or(wcVal.eq(30)).or(wcVal.eq(40));
+
+
+var UMBRAL_PROVISIONAL = 0.2;
+var mapaVal;
+if (typeof danado !== 'undefined') {
+    mapaVal = ee.Image(danado).unmask(0).gt(0);
+    print('6. Se valida el mapa final de la sección 4 (danado).');
+} else {
+    mapaVal = dNDVI.gt(UMBRAL_PROVISIONAL).and(esVegetacion).unmask(0);
+    print('6. AVISO: sección 4 sin terminar. Se valida un mapa PROVISIONAL (dNDVI > ' +
+        UMBRAL_PROVISIONAL + ' en vegetación). Estas cifras NO van a la presentación.');
+}
+mapaVal = mapaVal.rename('pred').toInt().clip(aoi);
+
+
+// ----- 6.2 CAPAS DE AYUDA PARA FOTOINTERPRETAR (6a–6d) ----------------------
+var visNIR = {bands: ['B8', 'B4', 'B3'], min: 0, max: 0.4};   // vegetación sana en rojo
+Map.addLayer(pre,  visNIR, '6a. PRE falso color NIR (vegetación sana en rojo)', false);
+Map.addLayer(post, visNIR, '6b. POST falso color NIR', false);
+
+// Una escena POST concreta, sin máscara: ayuda a distinguir daño real de nubes o sombras 
+// que se cuelen en la mediana.
+var escenaPost = ee.Image(coleccion(POST).sort('CLOUDY_PIXEL_PERCENTAGE').first());
+print('6. Escena POST de apoyo (fecha):', escenaPost.date().format('YYYY-MM-dd'));
+Map.addLayer(escenaPost.select(BANDAS).divide(10000).clip(aoi), visRGB,
+    '6c. POST: escena individual de apoyo (color natural)', false);
+Map.addLayer(esVegetacion.selfMask(), {palette: ['00aa00'], opacity: 0.35},
+    '6d. Vegetación WorldCover (poner los puntos aquí)', false);
+
+// ----- 6.3 CANDIDATOS PARA FOTOINTERPRETAR (6e–6f) -------------------------
+// Candidatos: muestreo aleatorio estratificado según el mapa, solo en vegetación. 
+// Evita elegir los casos fáciles.
+var candidatos = mapaVal.updateMask(esVegetacion).stratifiedSample({
+    numPoints: 40, classBand: 'pred', region: aoi, scale: ESCALA,
+    seed: 42, geometries: true, tileScale: 4
+});
+Map.addLayer(candidatos.filter(ee.Filter.eq('pred', 1)), {color: 'ffff00'},
+    '6e. Candidatos (el mapa dice dañado)', false);
+Map.addLayer(candidatos.filter(ee.Filter.eq('pred', 0)), {color: '00ffff'},
+    '6f. Candidatos (el mapa dice no dañado)', false);
 
 // ===== 7. MEJORAS OPCIONALES ====================================
 // TODO: Random Forest comparado con el umbral.
