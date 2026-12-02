@@ -92,9 +92,53 @@ Map.addLayer(pre,  visSWIR, '1c. Composite PRE (SWIR)', false);
 Map.addLayer(post, visSWIR, '1d. Composite POST (SWIR)', false);
 
 // ===== 2. ÍNDICES Y DIFERENCIA (S2_1 / sesion_2a.js) =========================
-// TODO: NDVI y NBR pre/post; dNDVI = NDVI_pre - NDVI_post y dNBR.
-// Capas: 2a NDVI pre · 2b NDVI post · 3a dNDVI · 3b dNBR
-// Print: estadísticos de dNDVI en el AOI.
+
+// NDVI (Vigor de la vegetación) (NIR (B8), Rojo (B4)) y NBR (Cantidad de vegetación sana y humedad) (NIR (B8), SWIR2 (B12)).
+function indices(img) {
+    var ndvi = img.normalizedDifference(['B8', 'B4']).rename('NDVI');
+    var nbr  = img.normalizedDifference(['B8', 'B12']).rename('NBR');
+    return img.addBands([ndvi, nbr]);
+}
+
+// Composites PRE y POST con los índices añadidos.
+var preI  = indices(pre);
+var postI = indices(post);
+
+// Muestra en la consola las bandas de la imagen POST (debe incluir NDVI y NBR).
+print('2. Bandas tras calcular índices:', postI.bandNames());
+
+// Parámetros de visualización:
+// NDVI: marrón (suelo o agua) -> beige -> verde (vegetación densa)
+var visNDVI = {bands: ['NDVI'], min: -0.2, max: 0.9, palette: ['8c510a', 'f6e8c3', '1b7837']};
+// NBR: negro (suelo desnudo o seco) -> naranja -> blanco -> verde (vegetación densa y húmeda).
+var visNBR  = {bands: ['NBR'],  min: -0.5, max: 0.8, palette: ['000000', 'e66101', 'ffffff', '1b7837']};
+
+// Añade los índices al mapa.
+Map.addLayer(preI,  visNDVI, '2a. NDVI pre');
+Map.addLayer(postI, visNDVI, '2b. NDVI post');
+Map.addLayer(preI,  visNBR,  '2c. NBR pre',  false);
+Map.addLayer(postI, visNBR,  '2d. NBR post', false);
+
+// Diferencia PRE - POST (positivo = la vegetación ha perdido vigor (daño))
+var dNDVI = preI.select('NDVI').subtract(postI.select('NDVI')).rename('dNDVI');
+var dNBR  = preI.select('NBR').subtract(postI.select('NBR')).rename('dNBR');
+
+// Parámetros de visualización de la diferencia: verde = sin cambio, rojo y morado = mayor pérdida.
+var visDif = {min: -0.2, max: 0.8, palette: ['1a9850', 'ffffbf', 'fdae61', 'd73027', '7b3294']};
+
+// Añade las diferencias al mapa.
+Map.addLayer(dNDVI, visDif, '2e. dNDVI (pre - post)');
+Map.addLayer(dNBR,  visDif, '2f. dNBR (pre - post)', false);
+
+// Estadísticos (media, mínimo y máximo) de dNDVI y dNBR en el AOI.
+print('2. Estadísticos de dNDVI en el AOI:', dNDVI.reduceRegion({
+    reducer: ee.Reducer.mean().combine(ee.Reducer.minMax(), '', true),
+    geometry: aoi, scale: ESCALA, maxPixels: 1e10
+}));
+print('2. Estadísticos de dNBR en el AOI:', dNBR.reduceRegion({
+    reducer: ee.Reducer.mean().combine(ee.Reducer.minMax(), '', true),
+    geometry: aoi, scale: ESCALA, maxPixels: 1e10
+}));
 
 // ===== 3. UMBRAL (S2_3 / sesion_2c.js) =======================================
 // TODO: histograma de dNDVI; umbral de la bibliografía; umbral de Otsu;
