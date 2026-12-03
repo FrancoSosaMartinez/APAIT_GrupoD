@@ -246,10 +246,9 @@ var mapaVal;
 if (typeof danado !== 'undefined') {
     mapaVal = ee.Image(danado).unmask(0).gt(0);
     print('6. Se valida el mapa final de la sección 4 (danado).');
-} else {
+}else {
     mapaVal = dNDVI.gt(UMBRAL_PROVISIONAL).and(esVegetacion).unmask(0);
-    print('6. AVISO: sección 4 sin terminar. Se valida un mapa PROVISIONAL (dNDVI > ' +
-        UMBRAL_PROVISIONAL + ' en vegetación). Estas cifras NO van a la presentación.');
+    print('6. AVISO: sección 4 sin terminar. Se valida un mapa PROVISIONAL (dNDVI > ' + UMBRAL_PROVISIONAL + ' en vegetación). Estas cifras NO van a la presentación.');
 }
 mapaVal = mapaVal.rename('pred').toInt().clip(aoi);
 
@@ -263,26 +262,140 @@ Map.addLayer(post, visNIR, '6b. POST falso color NIR', false);
 // que se cuelen en la mediana.
 var escenaPost = ee.Image(coleccion(POST).sort('CLOUDY_PIXEL_PERCENTAGE').first());
 print('6. Escena POST de apoyo (fecha):', escenaPost.date().format('YYYY-MM-dd'));
-Map.addLayer(escenaPost.select(BANDAS).divide(10000).clip(aoi), visRGB,
-    '6c. POST: escena individual de apoyo (color natural)', false);
-Map.addLayer(esVegetacion.selfMask(), {palette: ['00aa00'], opacity: 0.35},
-    '6d. Vegetación WorldCover (poner los puntos aquí)', false);
+Map.addLayer(escenaPost.select(BANDAS).divide(10000).clip(aoi), visRGB, '6c. POST: escena individual de apoyo (color natural)', false);
+Map.addLayer(esVegetacion.selfMask(), {palette: ['00aa00'], opacity: 0.35}, '6d. Vegetación WorldCover (poner los puntos aquí)', false);
 
 // ----- 6.3 CANDIDATOS PARA FOTOINTERPRETAR (6e–6f) -------------------------
 // Candidatos: muestreo aleatorio estratificado según el mapa, solo en vegetación.
 // Evita elegir los casos fáciles.
 var candidatos = mapaVal.updateMask(esVegetacion).stratifiedSample({
     numPoints: 40, classBand: 'pred', region: aoi, scale: ESCALA,
-    seed: 42, geometries: true, tileScale: 4
-});
-Map.addLayer(candidatos.filter(ee.Filter.eq('pred', 1)), {color: 'ffff00'},
-    '6e. Candidatos (el mapa dice dañado)', false);
-Map.addLayer(candidatos.filter(ee.Filter.eq('pred', 0)), {color: '00ffff'},
-    '6f. Candidatos (el mapa dice no dañado)', false);
+    seed: 42, geometries: true, tileScale: 4 });
+Map.addLayer(candidatos.filter(ee.Filter.eq('pred', 1)), {color: 'ffff00'}, '6e. Candidatos (el mapa dice dañado)', false);
+Map.addLayer(candidatos.filter(ee.Filter.eq('pred', 0)), {color: '00ffff'}, '6f. Candidatos (el mapa dice no dañado)', false);
+
+// ----- 6.4 PUNTOS, MATRIZ DE CONFUSIÓN Y MÉTRICAS (6g–6h) ------------------
+// Solo se calcula si ya existen los puntos.
+var PROY_MUESTREO = ee.Projection(EPSG).atScale(ESCALA);
+var validacion = null;
+if (typeof puntosAfectado !== 'undefined' && typeof puntosNoAfectado !== 'undefined') {
+    validacion = ee.FeatureCollection(puntosAfectado).map(function (f) { return f.set('clase', 1); })
+        .merge(ee.FeatureCollection(puntosNoAfectado).map(function (f) { return f.set('clase', 0); }));
+    print('6. Nº de puntos por clase (1 = afectado, 0 = no afectado):',
+        validacion.aggregate_histogram('clase'));
+
+    var muestras = mapaVal
+        .addBands(dNDVI)
+        .addBands(preI.select('NDVI').rename('NDVI_pre'))
+        .addBands(wcVal.rename('cobertura'))
+        .sampleRegions({collection: validacion, properties: ['clase'],
+            scale: ESCALA, projection: PROY_MUESTREO, geometries: true, tileScale: 4});
+
+    var iguales = ee.Filter.equals({leftField: 'clase', rightField: 'pred'});
+    Map.addLayer(muestras.filter(iguales),       {color: 'ffffff'}, '6g. Aciertos (blanco)');
+    Map.addLayer(muestras.filter(iguales.not()), {color: '000000'}, '6h. Errores (negro)');
+
+    var matriz = muestras.errorMatrix('clase', 'pred');
+    print('6. Matriz de confusión (filas = referencia, columnas = mapa; 0 = no afectado, 1 = afectado):', matriz);
+    print('6. Exactitud global:', matriz.accuracy());
+    print('6. Kappa:', matriz.kappa());
+    print('6. Exactitud del productor (1 − omisión), [no afectado, afectado]:', matriz.producersAccuracy());
+    print('6. Exactitud del usuario (1 − comisión), [no afectado, afectado]:', matriz.consumersAccuracy());
+
+// ----- 6.5 ANÁLISIS DE ERRORES Y EXPORTACIÓN --------------------------
+// Dónde se equivoca el mapa (dNDVI, NDVI previo, cobertura)
+    var omisiones  = muestras.filter(ee.Filter.and(ee.Filter.eq('clase', 1), ee.Filter.eq('pred', 0)));
+    var comisiones = muestras.filter(ee.Filter.and(ee.Filter.eq('clase', 0), ee.Filter.eq('pred', 1)));
+    print('6. Omisiones (dañado que el mapa no detecta):', omisiones);
+    print('6. Comisiones (el mapa marca daño donde no lo hay):', comisiones);
+    print('6. Errores por cobertura WorldCover:', muestras.filter(iguales.not()).aggregate_histogram('cobertura')); Export.table.toDrive({collection: muestras, description: 'GrupoD_validacion_puntos', fileFormat: 'CSV'});
+} else {
+    print('6. Aún no hay puntos `puntosAfectado` y `puntosNoAfectado`: dibujadlos (capas 6a–6f).');
+}
 
 // ===== 7. MEJORAS OPCIONALES ====================================
-// TODO: Random Forest comparado con el umbral.
-// TODO: análisis multitemporal adicional / Earth Engine App
+// ----- 7.1 RANDOM FOREST COMPARADO CON EL UMBRAL----------
+var MIN_PUNTOS_RF = 10;
+var nMinClase = (validacion === null) ? 0 : Math.min(
+    validacion.filter(ee.Filter.eq('clase', 0)).size().getInfo(),
+    validacion.filter(ee.Filter.eq('clase', 1)).size().getInfo());
+if (validacion !== null && nMinClase < MIN_PUNTOS_RF) {
+    print('7.1 Random Forest en espera: hacen falta al menos ' + MIN_PUNTOS_RF + ' puntos de cada clase (la clase con menos tiene ' + nMinClase + ').');
+}
+if (validacion !== null && nMinClase >= MIN_PUNTOS_RF) {
+    var predictores = post.select(BANDAS)
+        .addBands(preI.select('NDVI').rename('NDVI_pre'))
+        .addBands(postI.select('NDVI').rename('NDVI_post'))
+        .addBands(postI.select('NBR').rename('NBR_post'))
+        .addBands(dNDVI).addBands(dNBR);
+
+    var datosRF = predictores.sampleRegions({
+        collection: muestras, properties: ['clase', 'pred'],
+        scale: ESCALA, projection: PROY_MUESTREO, tileScale: 4
+    }).randomColumn('azar', 7);
+    
+    var entrenamiento = datosRF.filter(ee.Filter.lt('azar', 0.7));
+    var prueba = datosRF.filter(ee.Filter.gte('azar', 0.7));
+    print('7.1 Puntos de prueba por clase:', prueba.aggregate_histogram('clase'));
+    print('7.1 Puntos de entrenamiento / prueba:', entrenamiento.size(), prueba.size());
+
+    var rf = ee.Classifier.smileRandomForest({numberOfTrees: 100, seed: 7}).train({
+        features: entrenamiento, classProperty: 'clase', inputProperties: predictores.bandNames()
+    });
+    
+    var mapaRF = predictores.classify(rf).updateMask(esVegetacion).unmask(0)
+        .rename('rf').toInt().clip(aoi);
+    Map.addLayer(mapaRF.selfMask(), {palette: ['ff00ff']}, '7a. Dañado según Random Forest', false);
+    Map.addLayer(mapaVal.add(mapaRF.multiply(2)).selfMask(),
+        {min: 1, max: 3, palette: ['ffa500', 'ff00ff', '800000']},
+        '7b. Umbral frente a RF (naranja: solo umbral · rosa: solo RF · granate: ambos)', false);
+
+    var matrizRF     = prueba.classify(rf).errorMatrix('clase', 'classification');
+    var matrizUmbral = prueba.errorMatrix('clase', 'pred');
+    print('7.1 Matriz RF (puntos de prueba):', matrizRF);
+    print('7.1 Exactitud RF (prueba):', matrizRF.accuracy());
+    print('7.1 Matriz umbral (mismos puntos de prueba):', matrizUmbral);
+    print('7.1 Exactitud umbral (prueba):', matrizUmbral.accuracy());
+    print('7.1 Importancia de las variables (RF):', ee.Dictionary(rf.explain()).get('importance'));
+
+    var HA7 = ee.Image.pixelArea().divide(1e4);
+    print('7.1 Hectáreas dañadas: umbral frente a RF:', HA7.multiply(mapaVal).rename('umbral_ha')
+        .addBands(HA7.multiply(mapaRF).rename('rf_ha'))
+        .reduceRegion({reducer: ee.Reducer.sum(), geometry: aoi, scale: ESCALA,
+            maxPixels: 1e10, tileScale: 4}));
+}
+
+// ----- 7.2 ANÁLISIS MULTITEMPORAL, SE RECUPERA LA VEGETACIÓN? -------------
+var CALCULAR_SERIE_7_2 = false;
+
+if (CALCULAR_SERIE_7_2) {
+    var zonaDanada   = mapaVal.eq(1);
+    var zonaNoDanada = mapaVal.eq(0).and(esVegetacion);
+    var s2Serie = S2.filterBounds(aoi).filterDate('2023-07-01', '2024-12-31')
+        .filter(ee.Filter.lt('CLOUDY_PIXEL_PERCENTAGE', 60));
+    var csSerie = CS.filterBounds(aoi).filterDate('2023-07-01', '2024-12-31');
+    
+    var diasSerie = s2Serie.aggregate_array('system:time_start')
+        .map(function (t) { return ee.Date(t).format('YYYY-MM-dd'); }).distinct();
+    var serieNDVI = ee.ImageCollection.fromImages(diasSerie.map(function (d) {
+        var f = ee.Date.parse('YYYY-MM-dd', d);
+        var img = s2Serie.filterDate(f, f.advance(1, 'day')).mosaic();
+        var cs  = csSerie.filterDate(f, f.advance(1, 'day')).mosaic();
+        var ndvi = img.normalizedDifference(['B8', 'B4']) .updateMask(cs.select('cs_cdf').gte(0.60));
+        return ndvi.updateMask(zonaDanada).rename('NDVI_danado').addBands(ndvi.updateMask(zonaNoDanada).rename('NDVI_no_danado')).set('system:time_start', f.millis());
+    }));
+    print('7.2 Nº de fechas en la serie:', serieNDVI.size());
+    
+    print(ui.Chart.image.series({
+        imageCollection: serieNDVI, region: aoi, reducer: ee.Reducer.mean(), scale: 100
+    }).setOptions({
+        title: '7.2 NDVI medio: vegetación dañada frente a no dañada (Otis: 25 oct 2023)',
+        vAxis: {title: 'NDVI'}, hAxis: {title: 'Fecha'}, lineWidth: 1, pointSize: 3,
+        series: {0: {color: 'red'}, 1: {color: 'green'}}
+    }));
+} else {
+    print('7.2 Serie multitemporal desactivada (CALCULAR_SERIE_7_2 = false).');
+}
 
 // ===== 8. RESULTADO FINAL (S3_4 / sesion_3_4.js) =============================
 // TODO: mapa limpio con leyenda, título, sensor y fechas; cifra principal con
