@@ -9,7 +9,7 @@
 // ===== 0. ZONA DE ESTUDIO Y PARÁMETROS ======================================
 
 // Rectángulo [oeste, sur, este, norte] sobre la zona de estudio (Acapulco de Juárez y su entorno).
-var aoi = ee.Geometry.Rectangle([-99.94, 16.78, -99.78, 16.92]);
+var aoi = ee.Geometry.Rectangle([-99.98, 16.75, -99.72, 16.96]);
 
 // Fechas antes (PRE) y después (POST) del huracán
 var PRE    = ['2023-09-24', '2023-10-24'];
