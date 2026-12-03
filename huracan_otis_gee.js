@@ -15,6 +15,10 @@ var aoi = ee.Geometry.Rectangle([-99.98, 16.75, -99.72, 16.96]);
 var PRE    = ['2023-09-24', '2023-10-24'];
 var POST   = ['2023-10-25', '2023-11-25'];
 
+// Umbral de la bibliografía: dNDVI mayor que este valor = dañado.
+// 0.10: umbral óptimo de dNDVI con Sentinel-2 para detectar daño por viento (windthrow) en el Parque Nacional de Triglav (Remote Sensing, 2025, doi:10.3390/rs17213568).
+var UMBRAL_BIBLIOGRAFIA = 0.10;
+
 // Tamaño de píxel (m) para superficies, histogramas y estadísticos (B11/B12 son de 20 m).
 var ESCALA = 20;
 
@@ -141,11 +145,80 @@ print('2. Estadísticos de dNBR en el AOI:', dNBR.reduceRegion({
 }));
 
 // ===== 3. UMBRAL (S2_3 / sesion_2c.js) =======================================
-// TODO: histograma de dNDVI; umbral de la bibliografía; umbral de Otsu;
-//       mapa de comparación y hectáreas con cada umbral.
-//       Rúbrica: comparar con dos métodos y justificar con el histograma.
-// TODO: clases de daño (las de USGS son de fuego; definir las propias a partir
-//       del histograma o de percentiles) y leyenda.
+
+// Histograma de dNDVI: cuántos píxeles hay con cada valor. Pico en 0 = sin cambio; cola derecha = pérdida de vegetación (daño).
+print(ui.Chart.image.histogram({
+    image: dNDVI, region: aoi, scale: ESCALA, maxBuckets: 200, maxPixels: 1e9
+}).setOptions({
+    title: '3. Histograma de dNDVI',
+    hAxis: {title: 'dNDVI'}, vAxis: {title: 'nº de píxeles'}, legend: {position: 'none'}
+}));
+
+// Umbral de Otsu: recibe un histograma y devuelve el valor de corte que mejor separa dos clases ("sin cambio" y "cambio"), eligiendo el que maximiza la varianza entre ellas
+function otsu(histograma) {
+    histograma = ee.Dictionary(histograma);
+
+    // Nº de píxeles de cada caja y valor medio de cada caja.
+    var cuentas = ee.Array(histograma.get('histogram'));
+    var medias  = ee.Array(histograma.get('bucketMeans'));
+
+    // Nº de cajas, total de píxeles, suma de todos los valores y media global.
+    var n       = medias.length().get([0]);
+    var total   = cuentas.reduce(ee.Reducer.sum(), [0]).get([0]);
+    var suma    = medias.multiply(cuentas).reduce(ee.Reducer.sum(), [0]).get([0]);
+    var media   = suma.divide(total);
+
+    // Para cada posible corte i: clase A = cajas por debajo, clase B = cajas por encima.
+    // Se calcula la varianza entre clases (cuánto se separan sus medias de la media global).
+    var varEntre = ee.List.sequence(1, n.subtract(1)).map(function (i) {
+        var cA = cuentas.slice(0, 0, i);
+        var nA = cA.reduce(ee.Reducer.sum(), [0]).get([0]);
+        var mA = medias.slice(0, 0, i).multiply(cA)
+            .reduce(ee.Reducer.sum(), [0]).get([0]).divide(nA);
+        var nB = total.subtract(nA);
+        var mB = suma.subtract(nA.multiply(mA)).divide(nB);
+        return nA.multiply(mA.subtract(media).pow(2))
+            .add(nB.multiply(mB.subtract(media).pow(2)));
+    });
+
+    // El umbral es el valor del corte con mayor varianza entre clases.
+    return medias.slice(0, 0, n.subtract(1)).sort(varEntre).get([-1]);
+}
+
+// Histograma numérico de dNDVI sobre el AOI: hasta 255 cajas, de ancho mínimo 0.01.
+var hist = dNDVI.reduceRegion({
+    reducer: ee.Reducer.histogram(255, 0.01),
+    geometry: aoi, scale: ESCALA, maxPixels: 1e10, bestEffort: true
+}).get('dNDVI');
+
+// Umbral de Otsu y umbral de la bibliografía, en la consola.
+var umbralOtsu = ee.Number(otsu(hist));
+print('3. Umbral de Otsu para dNDVI:', umbralOtsu);
+print('3. Umbral de la bibliografía:', UMBRAL_BIBLIOGRAFIA);
+
+// Las dos máscaras de daño: 1 donde dNDVI supera cada umbral.
+var danadoBibliografia = dNDVI.gt(UMBRAL_BIBLIOGRAFIA).rename('danado');
+var danadoOtsu         = dNDVI.gt(umbralOtsu).rename('danado');
+
+// Se añaden al mapa.
+Map.addLayer(danadoBibliografia.selfMask(), {palette: ['ff8c00']}, '3a. Dañado (Umbral Bibliografía)', false);
+Map.addLayer(danadoOtsu.selfMask(),         {palette: ['ff0000']}, '3b. Dañado (Otsu)', false);
+
+// Comparación de las dos máscaras: 1 = solo bibliografía, 2 = solo Otsu, 3 = ambos.
+var comparacion = danadoBibliografia.add(danadoOtsu.multiply(2)).selfMask();
+Map.addLayer(comparacion, {min: 1, max: 3, palette: ['ffd700', '00bfff', 'b22222']},
+    '3c. Comparación del daño (amarillo: umbral bibliografía, azul: Otsu, rojo: ambos)');
+
+// Hectáreas de una máscara: suma del área de los píxeles con valor 1 (ha = m² / 10.000).
+function hectareas(mascara) {
+    return mascara.selfMask().multiply(ee.Image.pixelArea()).divide(1e4).reduceRegion({
+        reducer: ee.Reducer.sum(), geometry: aoi, scale: ESCALA, maxPixels: 1e10
+    }).get('danado');
+}
+
+// Superficie dañada con cada umbral, en la consola.
+print('3. Superficie dañada con el umbral de la bibliografía (ha):', hectareas(danadoBibliografia));
+print('3. Superficie dañada con Otsu (ha):', hectareas(danadoOtsu));
 
 // ===== 4. LIMPIEZA Y MÁSCARAS (S2_4a / sesion_2d.js) =========================
 // TODO: filtro de moda 3x3; eliminar grupos < 1 ha (25 px a 20 m).
@@ -186,7 +259,7 @@ var visNIR = {bands: ['B8', 'B4', 'B3'], min: 0, max: 0.4};   // vegetación san
 Map.addLayer(pre,  visNIR, '6a. PRE falso color NIR (vegetación sana en rojo)', false);
 Map.addLayer(post, visNIR, '6b. POST falso color NIR', false);
 
-// Una escena POST concreta, sin máscara: ayuda a distinguir daño real de nubes o sombras 
+// Una escena POST concreta, sin máscara: ayuda a distinguir daño real de nubes o sombras
 // que se cuelen en la mediana.
 var escenaPost = ee.Image(coleccion(POST).sort('CLOUDY_PIXEL_PERCENTAGE').first());
 print('6. Escena POST de apoyo (fecha):', escenaPost.date().format('YYYY-MM-dd'));
@@ -196,7 +269,7 @@ Map.addLayer(esVegetacion.selfMask(), {palette: ['00aa00'], opacity: 0.35},
     '6d. Vegetación WorldCover (poner los puntos aquí)', false);
 
 // ----- 6.3 CANDIDATOS PARA FOTOINTERPRETAR (6e–6f) -------------------------
-// Candidatos: muestreo aleatorio estratificado según el mapa, solo en vegetación. 
+// Candidatos: muestreo aleatorio estratificado según el mapa, solo en vegetación.
 // Evita elegir los casos fáciles.
 var candidatos = mapaVal.updateMask(esVegetacion).stratifiedSample({
     numPoints: 40, classBand: 'pred', region: aoi, scale: ESCALA,
