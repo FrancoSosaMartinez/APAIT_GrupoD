@@ -251,15 +251,15 @@ print('3. Superficie dañada con Otsu (ha):', hectareas(danadoOtsu));
 // Con los IDs ya escritos en el código, cualquiera puede sacar la misma matriz.
 
 // ----- 6.0 PARÁMETROS DE LA VALIDACIÓN ----------------------------------------
-var USAR_HERRAMIENTA = true;   // panel para etiquetar (false cuando ya esté hecho)
+var USAR_HERRAMIENTA = false;   // panel para etiquetar (false cuando ya esté hecho)
 var MOSTRAR_VALORES  = false;  // false: el panel no enseña números, se decide mirando la imagen
 var N_ALEATORIOS     = 300;    // puntos al azar en el AOI (luego se quedan los de vegetación)
 var SEMILLA_PUNTOS   = 2026;   // con la misma semilla salen siempre los mismos puntos
 
 // IDs etiquetados con el panel
-var IDS_AFECTADO    = [];
-var IDS_NO_AFECTADO = [];
-var IDS_DUDOSO      = [];   // los dudosos no entran en la validación
+var IDS_AFECTADO    = [3, 4, 5, 6, 7, 8, 10, 11, 12, 17, 20, 21, 26, 28, 29, 30, 33, 34, 35, 36, 37, 38, 39, 40, 45, 46, 47, 49, 50, 53, 54, 56, 57, 58, 62, 63, 66, 68, 69, 74, 77, 78, 79, 80, 81, 85, 86, 89, 91, 92, 94, 95, 96, 97, 100, 102, 103, 105, 107, 108, 110, 114, 116, 118, 120, 122, 123, 124, 125, 127, 128, 129, 131, 132, 134, 137, 138, 139, 140, 142, 143];
+var IDS_NO_AFECTADO = [2, 9, 13, 19, 23, 25, 27, 31, 44, 51, 60, 76, 88, 98, 99, 104, 111];
+var IDS_DUDOSO      = [1, 14, 15, 16, 18, 22, 24, 32, 41, 42, 43, 48, 52, 55, 59, 61, 64, 65, 67, 70, 71, 72, 73, 75, 82, 83, 84, 87, 90, 93, 101, 106, 109, 112, 113, 115, 117, 119, 121, 126, 130, 133, 135, 136, 141];   // los dudosos no entran en la validación
 
 // Etiquetas sacadas con un criterio espectral (bajada de B8 y del NDVI).
 // No se usan para validar, solo para ver cuánto coinciden con la fotointerpretación.
