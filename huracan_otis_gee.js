@@ -221,13 +221,83 @@ print('3. Superficie dañada con el umbral de la bibliografía (ha):', hectareas
 print('3. Superficie dañada con Otsu (ha):', hectareas(danadoOtsu));
 
 // ===== 4. LIMPIEZA Y MÁSCARAS (S2_4a / sesion_2d.js) =========================
-// TODO: filtro de moda 3x3; eliminar grupos < 1 ha (25 px a 20 m).
-// TODO: máscaras auxiliares con parámetros explicados:
-//       - agua permanente (JRC GSW) y mar
-//       - cobertura WorldCover: quedarse con vegetación (10, 20, 30, 40)
-//       - pendiente y sombreado del relieve (SRTM)
-//       - posibles nubes y sombras residuales (limitación a comentar)
-// Capa: 4. Dañado final
+
+// Umbral con el que se hace la máscara bruta.
+var umbralFinal = UMBRAL_BIBLIOGRAFIA;
+
+// Máscara bruta: 1 donde dNDVI supera el umbral y un 0 donde no.
+var bruta = dNDVI.gt(umbralFinal).unmask(0).clip(aoi).rename('m');
+Map.addLayer(bruta.selfMask(), {palette: ['ffff00']}, '4a. Máscara bruta');
+
+// Hectáreas de una máscara 0/1 (suma del área de los píxeles con valor 1, redondeada).
+function ha(mascara) {
+    return ee.Number(mascara.rename('m').selfMask().multiply(ee.Image.pixelArea()).divide(1e4)
+        .reduceRegion({reducer: ee.Reducer.sum(), geometry: aoi, scale: ESCALA, maxPixels: 1e10})
+        .get('m')).round();
+}
+print('4. Superficie dañada tras Máscara bruta (ha):', ha(bruta));
+
+// Filtro de moda 3x3: cada píxel toma el valor mayoritario de su vecindad. Quita el ruido sal y pimienta.
+var moda = bruta.focalMode({radius: 1, kernelType: 'square', units: 'pixels'});
+Map.addLayer(moda.selfMask(), {palette: ['ff8c00']}, '4b. Tras el filtro de moda 3x3');
+print('4. Superficie dañada tras moda 3x3 (ha):', ha(moda));
+
+// Eliminar grupos pequeños: se descartan las manchas de píxeles dañados demasiado pequeñas para ser daño real del huracán.
+var tam = moda.selfMask().connectedPixelCount({maxSize: 100, eightConnected: true});
+
+// Capa con el tamaño de cada grupo: rojo = grupos pequeños, verde = grupos grandes.
+Map.addLayer(tam, {min: 1, max: 100, palette: ['ff0000', 'ffff00', '00ff00']},
+    '4c. Tamaño de cada grupo en píxeles (rojo = grupos pequeños) (verde = grupos grandes)', false);
+
+// Tamaño mínimo de un grupo de píxeles dañados: 25 píxeles de 20 m = 1 ha.
+var MIN_PIXELES = 25;
+
+// Se queda solo con los grupos de MIN_PIXELES píxeles o más (25 píxeles de 20 m = 1 ha). Pone a 0 los píxeles descartados y recorta al AOI.
+var limpia = moda.updateMask(tam.gte(MIN_PIXELES)).unmask(0).clip(aoi);
+Map.addLayer(limpia.selfMask(), {palette: ['ff0000']}, '4d. Tras quitar los grupos < 1 ha');
+
+// Hectáreas que quedan tras eliminar los grupos pequeños.
+print('4. Superficie dañada sin grupos pequeños (ha):', ha(limpia));
+
+// Agua permanente: píxeles que han sido agua (JRC) más del 80 % del tiempo pone a 0 los píxeles sin dato para poder usar la máscara después.
+var aguaPerm = ee.Image('JRC/GSW1_4/GlobalSurfaceWater').select('occurrence')
+    .gt(80).unmask(0).clip(aoi);
+Map.addLayer(aguaPerm.selfMask(), {palette: ['0000ff']}, '4e. Agua permanente (JRC)', false);
+
+// Cobertura del suelo ESA WorldCover 2021 (10 m): dice qué hay en cada píxel. Es anterior al huracán (octubre de 2023).
+var wc = ee.ImageCollection('ESA/WorldCover/v200').first().select('Map').clip(aoi);
+Map.addLayer(wc, {}, '4f. Cobertura del suelo (WorldCover 2021)', false);
+
+// Clases con vegetación que puede dañarse: árboles (10), matorral (20), pastizal (30), cultivos (40).
+var vegetacion = wc.eq(10).or(wc.eq(20)).or(wc.eq(30)).or(wc.eq(40));
+Map.addLayer(vegetacion.selfMask(), {palette: ['228b22']}, '4g. Coberturas con vegetación (WorldCover)', false);
+
+// Lo que se descarta: urbano (50), suelo desnudo (60), agua (80)...
+// Esta capa muestra el daño de la máscara limpia que cae en esas coberturas y se va a eliminar.
+Map.addLayer(limpia.and(vegetacion.not()).selfMask(), {palette: ['000000']},
+    '4h. Dañado en coberturas descartadas (urbano, suelo desnudo, agua...)', false);
+
+// Resultado final: se combinan los pasos anteriores en un solo mapa de vegetación dañada vale 1 donde no es agua y es vegetación.
+var danado = limpia.and(aguaPerm.not()).and(vegetacion);
+Map.addLayer(danado.selfMask(), {palette: ['a50026']}, '4i. Vegetación dañada final');
+
+// Hectáreas del mapa final: es la cifra de superficie dañada de esta sección.
+print('4. Superficie dañada final (ha):', ha(danado));
+
+// Resumen: cuánto quita cada paso. Una fila por paso, con las hectáreas que quedan tras aplicarlo
+// (bruta, tras la moda, tras quitar los grupos pequeños y tras aplicar las máscaras).
+var pasos = ee.FeatureCollection([
+    ee.Feature(null, {paso: '1. Bruta',             ha: ha(bruta)}),
+    ee.Feature(null, {paso: '2. Moda 3x3',          ha: ha(moda)}),
+    ee.Feature(null, {paso: '3. Sin grupos < 1 ha', ha: ha(limpia)}),
+    ee.Feature(null, {paso: '4. Con máscaras',      ha: ha(danado)})
+]);
+
+// Gráfico de barras con las hectáreas de cada paso, para ver qué paso quita más superficie.
+print(ui.Chart.feature.byFeature({features: pasos, xProperty: 'paso', yProperties: ['ha']})
+    .setChartType('ColumnChart')
+    .setOptions({title: '4. Superficie dañada tras cada paso de limpieza (ha)', legend: {position: 'none'},
+        colors: ['a50026']}));
 
 // ===== 5. SUPERFICIES (S3_1 / sesion_3_1.js) =================================
 // TODO: hectáreas totales con pixelArea y tileScale.
