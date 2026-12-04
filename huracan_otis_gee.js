@@ -308,37 +308,9 @@ print(ui.Chart.feature.byFeature({features: pasos, xProperty: 'paso', yPropertie
 
 // ===== 6. VALIDACIÓN (S3_3 / sesion_3_3.js) ==================================
 
-// Validamos el mapa de daño de la sección 4 con puntos de referencia hechos por
-// fotointerpretación. Como no hay un mapa oficial de daños del huracán en la
-// vegetación, la referencia son solo estos puntos.
-// Los puntos se sacan al azar dentro de la vegetación (WorldCover 10-40), así no
-// dependen del umbral ni del mapa que queremos comprobar.
-// Para etiquetarlos se usa el panel del apartado 6.3 (abajo a la izquierda):
-//   - en cada punto se compara antes y después con el botón "Antes / Después"
-//     y se marca como Dañado, No dañado o Dudoso (si hay sombra, nube, borde...)
-//   - el cuadro de texto del panel va guardando las listas de IDs; hay que
-//     copiarlas en el apartado 6.0 y darle a Save antes de hacer Run.
-// Con los IDs ya escritos en el código, cualquiera puede sacar la misma matriz.
-
-// ----- 6.0 PARÁMETROS DE LA VALIDACIÓN ----------------------------------------
-var USAR_HERRAMIENTA = false;   // panel para etiquetar (false cuando ya esté hecho)
-var MOSTRAR_VALORES  = false;  // false: el panel no enseña números, se decide mirando la imagen
-var N_ALEATORIOS     = 300;    // puntos al azar en el AOI (luego se quedan los de vegetación)
-var SEMILLA_PUNTOS   = 2026;   // con la misma semilla salen siempre los mismos puntos
-
-// IDs etiquetados con el panel
-var IDS_AFECTADO    = [3, 4, 5, 6, 7, 8, 10, 11, 12, 17, 20, 21, 26, 28, 29, 30, 33, 34, 35, 36, 37, 38, 39, 40, 45, 46, 47, 49, 50, 53, 54, 56, 57, 58, 62, 63, 66, 68, 69, 74, 77, 78, 79, 80, 81, 85, 86, 89, 91, 92, 94, 95, 96, 97, 100, 102, 103, 105, 107, 108, 110, 114, 116, 118, 120, 122, 123, 124, 125, 127, 128, 129, 131, 132, 134, 137, 138, 139, 140, 142, 143];
-var IDS_NO_AFECTADO = [2, 9, 13, 19, 23, 25, 27, 31, 44, 51, 60, 76, 88, 98, 99, 104, 111];
-var IDS_DUDOSO      = [1, 14, 15, 16, 18, 22, 24, 32, 41, 42, 43, 48, 52, 55, 59, 61, 64, 65, 67, 70, 71, 72, 73, 75, 82, 83, 84, 87, 90, 93, 101, 106, 109, 112, 113, 115, 117, 119, 121, 126, 130, 133, 135, 136, 141];   // los dudosos no entran en la validación
-
-// Etiquetas sacadas con un criterio espectral (bajada de B8 y del NDVI).
-// No se usan para validar, solo para ver cuánto coinciden con la fotointerpretación.
-var IDS_AFECTADO_ESPECTRAL    = [1, 4, 5, 6, 7, 8, 10, 11, 16, 17, 20, 21, 26, 28, 30, 32, 33, 34, 35, 36, 37, 38, 39, 40, 45, 46, 47, 48, 49, 50, 53, 54, 55, 56, 57, 58, 62, 63, 64, 66, 70, 73, 75, 77, 78, 79, 81, 82, 85, 86, 89, 91, 92, 93, 94, 95, 96, 97, 101, 102, 106, 108, 110, 113, 114, 115, 116, 117, 119, 121, 123, 125, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 138, 139, 140];
-var IDS_NO_AFECTADO_ESPECTRAL = [2, 9, 12, 13, 14, 18, 19, 23, 24, 25, 31, 42, 43, 44, 51, 52, 60, 65, 67, 69, 71, 74, 76, 80, 83, 84, 87, 88, 98, 99, 103, 104, 111, 112, 118, 120, 122, 124, 126, 143];
-
-// Puntos dibujados a mano en GEE (imports 'puntosAfectado' y 'puntosNoAfectado').
-// Lo dejamos en false para usar solo los aleatorios.
-var USAR_PUNTOS_DIBUJADOS = false;
+// Para el huracán no hay un producto de referencia (tipo MODIS MCD64A1 en los
+// incendios), así que se valida solo con puntos fotointerpretados, como pide
+// el enunciado.
 
 // ----- 6.1 MAPA QUE SE VALIDA ----------------------------------------------
 
@@ -346,361 +318,272 @@ var USAR_PUNTOS_DIBUJADOS = false;
 var wcVal = ee.ImageCollection('ESA/WorldCover/v200').first().select('Map').clip(aoi);
 var esVegetacion = wcVal.eq(10).or(wcVal.eq(20)).or(wcVal.eq(30)).or(wcVal.eq(40));
 
-// Todas las muestras en la misma rejilla (UTM 14N a 20 m), para que un punto
-// caiga siempre en el mismo píxel en las secciones 6 y 7.
-var PROY_MUESTREO = ee.Projection(EPSG).atScale(ESCALA);
-
-// Se valida 'danado' (sección 4). Si todavía no existe, usamos un mapa
-// provisional para poder probar esta parte.
-var UMBRAL_PROVISIONAL = 0.2;
-var mapaVal;
+// Predicción 0/1 que se va a validar: 'danado' de la sección 4. Mientras no
+// esté, se usa un mapa provisional para poder probar esta parte.
+var pred;
 if (typeof danado !== 'undefined') {
-    mapaVal = ee.Image(danado).unmask(0).gt(0);
+    pred = ee.Image(danado).unmask(0).gt(0).rename('pred').clip(aoi);
     print('6. Mapa que se valida: danado (sección 4)');
 } else {
-    mapaVal = dNDVI.gt(UMBRAL_PROVISIONAL).and(esVegetacion).unmask(0);
-    print('6. Ojo: falta la sección 4, se valida un mapa provisional (dNDVI > ' +
-        UMBRAL_PROVISIONAL + ' en vegetación). Estos resultados no son los finales.');
-}
-mapaVal = mapaVal.rename('pred').toInt().clip(aoi);
-
-// ----- 6.2 CAPAS PARA FOTOINTERPRETAR (6a-6d) -------------------------------
-
-// Falso color NIR: la vegetación sana sale en rojo
-var visNIR = {bands: ['B8', 'B4', 'B3'], min: 0, max: 0.4};
-var capa6a = Map.addLayer(pre,  visNIR, '6a. PRE falso color NIR', false);
-var capa6b = Map.addLayer(post, visNIR, '6b. POST falso color NIR', false);
-
-// Una imagen POST suelta (la de menos nubes), sin máscara. Sirve para ver si
-// algo que parece daño es en realidad una nube o una sombra.
-var escenaPost = ee.Image(coleccion(POST).sort('CLOUDY_PIXEL_PERCENTAGE').first());
-print('6. Fecha de la imagen POST de apoyo:', escenaPost.date().format('YYYY-MM-dd'));
-Map.addLayer(escenaPost.select(BANDAS).divide(10000).clip(aoi), visRGB,
-    '6c. POST imagen suelta (color natural)', false);
-Map.addLayer(esVegetacion.selfMask(), {palette: ['00aa00'], opacity: 0.35},
-    '6d. Vegetación WorldCover', false);
-
-// ----- 6.3 PUNTOS ALEATORIOS Y PANEL PARA ETIQUETAR (6e-6f) ----------------
-
-// Puntos al azar en el AOI; nos quedamos con los de vegetación y los numeramos
-// (1, 2, 3...). Los IDs solo cambian si cambia el AOI, la semilla o WorldCover,
-// así que el AOI tiene que estar fijado antes de etiquetar.
-var aleatorios = ee.FeatureCollection.randomPoints({
-    region: aoi, points: N_ALEATORIOS, seed: SEMILLA_PUNTOS});
-var refSinNumero = wcVal.rename('cobertura').sampleRegions({
-    collection: aleatorios, scale: ESCALA, projection: PROY_MUESTREO,
-    geometries: true, tileScale: 4
-}).filter(ee.Filter.inList('cobertura', [10, 20, 30, 40]));
-var listaRef = refSinNumero.toList(refSinNumero.size());
-var puntosRef = ee.FeatureCollection(ee.List.sequence(0, listaRef.length().subtract(1))
-    .map(function (i) {
-        return ee.Feature(listaRef.get(i)).set('id', ee.Number(i).add(1).toInt());
-    }));
-print('6. Puntos de referencia en vegetación:', puntosRef.size());
-
-// B4 y B8 antes y después en cada punto (los que tienen nube no salen en el panel)
-var valoresRef = pre.select(['B4', 'B8']).rename(['B4_pre', 'B8_pre'])
-    .addBands(post.select(['B4', 'B8']).rename(['B4_post', 'B8_post']));
-var puntosRefValores = valoresRef.sampleRegions({
-    collection: puntosRef, properties: ['id', 'cobertura'], scale: ESCALA,
-    projection: PROY_MUESTREO, geometries: true, tileScale: 4
-}).sort('id');
-Map.addLayer(puntosRef, {color: 'ffff00'}, '6e. Puntos de referencia', false);
-
-if (USAR_HERRAMIENTA) {
-    var panelRef = ui.Panel({style: {width: '360px', position: 'bottom-left'}});
-    var tituloRef = ui.Label('Cargando puntos...', {fontWeight: 'bold'});
-    var datosRef  = ui.Label('', {whiteSpace: 'pre', fontFamily: 'monospace', fontSize: '12px'});
-    var cuentaRef = ui.Label('');
-    var vistaRef  = ui.Label('', {color: '1a5fb4', fontWeight: 'bold'});
-    var ayudaRef  = ui.Label('Mira el círculo amarillo con Antes / Después. ' +
-        'Si pasa de rojo fuerte a apagado o marrón: Dañado. Si se ve igual: No dañado. ' +
-        'Si hay sombra, nube, agua, ciudad o es un borde: Dudoso.',
-        {fontSize: '11px', color: '666666'});
-    var avisoRef  = ui.Label('Antes de darle a Run copia el texto del cuadro de abajo ' +
-        'en el apartado 6.0 (en lugar de las 3 líneas IDS_) y dale a Save, ' +
-        'si no se pierde lo etiquetado. Mejor hacerlo cada 10-15 puntos.',
-        {fontSize: '11px', color: 'b22222', fontWeight: 'bold'});
-    var cajaRef   = ui.Textbox({value: '', style: {width: '330px', fontSize: '11px'}});
-    panelRef.add(tituloRef).add(vistaRef).add(datosRef).add(cuentaRef);
-    Map.add(panelRef);
-    var capaActual = Map.addLayer(ee.FeatureCollection([]), {}, '6f. Punto actual');
-
-    puntosRefValores.evaluate(function (fc) {
-        var feats = fc.features;
-        // etiquetas[id]: 1 dañado, 0 no dañado, -1 dudoso
-        var etiquetas = {};
-        IDS_AFECTADO.forEach(function (id) { etiquetas[id] = 1; });
-        IDS_NO_AFECTADO.forEach(function (id) { etiquetas[id] = 0; });
-        IDS_DUDOSO.forEach(function (id) { etiquetas[id] = -1; });
-        // empieza en el primer punto sin etiquetar
-        var k = 0;
-        for (var j = 0; j < feats.length; j++) {
-            if (etiquetas[feats[j].properties.id] === undefined) { k = j; break; }
-        }
-        capa6a.setShown(true);
-        capa6b.setShown(true);
-        function verVista() {
-            vistaRef.setValue('Viendo: ' + (capa6b.getShown() ? 'DESPUÉS (6b)' : 'ANTES (6a)'));
-        }
-        verVista();
-
-        function f3(x) { return (x === null || x === undefined) ? '  -  ' : x.toFixed(3); }
-        function lineasIds(sep) {
-            var a = [], n = [], d = [];
-            for (var id in etiquetas) {
-                if (etiquetas[id] === 1) a.push(Number(id));
-                if (etiquetas[id] === 0) n.push(Number(id));
-                if (etiquetas[id] === -1) d.push(Number(id));
-            }
-            var orden = function (x, y) { return x - y; };
-            a.sort(orden); n.sort(orden); d.sort(orden);
-            return 'var IDS_AFECTADO    = [' + a.join(', ') + '];' + sep +
-                   'var IDS_NO_AFECTADO = [' + n.join(', ') + '];' + sep +
-                   'var IDS_DUDOSO      = [' + d.join(', ') + '];';
-        }
-        function contar() {
-            cajaRef.setValue(lineasIds(' '));
-            var n1 = 0, n0 = 0, nd = 0;
-            for (var id in etiquetas) {
-                if (etiquetas[id] === 1) n1++;
-                else if (etiquetas[id] === 0) n0++;
-                else nd++;
-            }
-            cuentaRef.setValue('Llevas ' + n1 + ' dañados, ' + n0 + ' no dañados y ' +
-                nd + ' dudosos (de ' + feats.length + ')');
-        }
-        function mostrar() {
-            var p = feats[k].properties;
-            var c = feats[k].geometry.coordinates;
-            var ndviPre  = (p.B8_pre - p.B4_pre) / (p.B8_pre + p.B4_pre);
-            var ndviPost = (p.B8_post - p.B4_post) / (p.B8_post + p.B4_post);
-            var et = etiquetas[p.id];
-            var txtEt = et === 1 ? 'Dañado' : et === 0 ? 'No dañado' : et === -1 ? 'Dudoso' : 'sin marcar';
-            tituloRef.setValue('Punto ' + p.id + ' (' + (k + 1) + ' de ' + feats.length + '): ' + txtEt);
-            var lugar = 'WorldCover ' + p.cobertura + ', ' + c[0].toFixed(4) + ', ' + c[1].toFixed(4);
-            datosRef.setValue(MOSTRAR_VALORES ?
-                'B8 (NIR):  antes ' + f3(p.B8_pre) + '  después ' + f3(p.B8_post) +
-                '  (' + Math.round(100 * p.B8_post / p.B8_pre) + ' %)\n' +
-                'B4 (rojo): antes ' + f3(p.B4_pre) + '  después ' + f3(p.B4_post) + '\n' +
-                'NDVI:      antes ' + f3(ndviPre) + '  después ' + f3(ndviPost) + '\n' + lugar
-                : lugar);
-            capaActual.setEeObject(ee.FeatureCollection([ee.Feature(ee.Geometry.Point(c))])
-                .style({color: 'ffff00', pointSize: 14, pointShape: 'circle',
-                    fillColor: '00000000', width: 2}));
-            Map.setCenter(c[0], c[1], 16);
-            contar();
-        }
-        function marcar(v) {
-            etiquetas[feats[k].properties.id] = v;
-            if (k < feats.length - 1) { k++; }
-            mostrar();
-        }
-        function resultado() {
-            print('6. Copiar estas 3 líneas en el apartado 6.0:');
-            lineasIds('\n').split('\n').forEach(function (l) { print(l); });
-        }
-        var btn = function (txt, fn, color) {
-            return ui.Button({label: txt, onClick: fn, style: {color: color || '000000', margin: '2px'}});
-        };
-        panelRef.add(ui.Panel([
-            btn('< Anterior', function () { if (k > 0) { k--; } mostrar(); }),
-            btn('Antes / Después', function () { capa6b.setShown(!capa6b.getShown()); verVista(); }),
-            btn('Siguiente >', function () { if (k < feats.length - 1) { k++; } mostrar(); })
-        ], ui.Panel.Layout.flow('horizontal')));
-        panelRef.add(ui.Panel([
-            btn('Dañado', function () { marcar(1); }, 'b22222'),
-            btn('No dañado', function () { marcar(0); }, '1a7f37'),
-            btn('Dudoso', function () { marcar(-1); }, '666666')
-        ], ui.Panel.Layout.flow('horizontal')));
-        panelRef.add(avisoRef);
-        panelRef.add(cajaRef);
-        panelRef.add(btn('Ver resultado en la consola', resultado));
-        panelRef.add(ayudaRef);
-        mostrar();
-    });
+    pred = dNDVI.gt(0.2).and(esVegetacion).unmask(0).rename('pred').clip(aoi);
+    print('6. Ojo: falta la sección 4, se valida un mapa provisional (dNDVI > 0.2 en vegetación).');
 }
 
-// ----- 6.4 MATRIZ DE CONFUSIÓN Y MÉTRICAS (6g-6h) ---------------------------
+// ----- 6.2 PUNTOS DE VALIDACIÓN --------------------------------------------
 
-// Referencia: los puntos aleatorios etiquetados (y los dibujados, si se activan)
-var validacion = null;
-var hayIds = IDS_AFECTADO.length + IDS_NO_AFECTADO.length > 0;
-var hayDibujados = USAR_PUNTOS_DIBUJADOS &&
-    typeof puntosAfectado !== 'undefined' && typeof puntosNoAfectado !== 'undefined';
-if (hayIds || hayDibujados) {
-    validacion = ee.FeatureCollection([]);
-    if (hayIds) {
-        validacion = validacion
-            .merge(puntosRef.filter(ee.Filter.inList('id', IDS_AFECTADO))
-                .map(function (f) { return f.set('clase', 1, 'origen', 'aleatorio'); }))
-            .merge(puntosRef.filter(ee.Filter.inList('id', IDS_NO_AFECTADO))
-                .map(function (f) { return f.set('clase', 0, 'origen', 'aleatorio'); }));
-    }
-    if (hayDibujados) {
-        validacion = validacion
-            .merge(ee.FeatureCollection(puntosAfectado)
-                .map(function (f) { return f.set('clase', 1, 'origen', 'dibujado'); }))
-            .merge(ee.FeatureCollection(puntosNoAfectado)
-                .map(function (f) { return f.set('clase', 0, 'origen', 'dibujado'); }));
-    }
-    validacion = validacion.select(['clase', 'origen']);
-    print('6. Puntos por origen:', validacion.aggregate_histogram('origen'));
-    print('6. Puntos por clase (1 dañado, 0 no dañado):', validacion.aggregate_histogram('clase'));
+// Composites en falso color NIR para fotointerpretar (vegetación sana en rojo)
+Map.addLayer(pre,  {bands: ['B8', 'B4', 'B3'], min: 0, max: 0.4}, '6a. PRE falso color NIR', false);
+Map.addLayer(post, {bands: ['B8', 'B4', 'B3'], min: 0, max: 0.4}, '6b. POST falso color NIR', false);
 
-    // Cuánto coincide la fotointerpretación con el criterio espectral
-    if (hayIds) {
-        var iguales6 = 0, comparados6 = 0;
-        var enLista = function (lista, id) { return lista.indexOf(id) >= 0; };
-        IDS_AFECTADO.concat(IDS_NO_AFECTADO).forEach(function (id) {
-            var foto = enLista(IDS_AFECTADO, id) ? 1 : 0;
-            var esp  = enLista(IDS_AFECTADO_ESPECTRAL, id) ? 1 :
-                       enLista(IDS_NO_AFECTADO_ESPECTRAL, id) ? 0 : null;
-            if (esp !== null) { comparados6++; if (esp === foto) { iguales6++; } }
-        });
-        print('6. Coincidencia con el criterio espectral: ' + iguales6 + ' de ' +
-            comparados6 + (comparados6 ? ' (' + Math.round(100 * iguales6 / comparados6) + ' %)' : ''));
-    }
+// Puntos propuestos para fotointerpretar: 300 puntos al azar en el AOI (semilla
+// fija). Así no dependen del umbral ni del mapa que se valida. Se revisaron
+// uno a uno con las capas 6a y 6b; los que caían fuera de la vegetación, en
+// bordes, sombras, nubes, casas o agua se descartaron como dudosos.
+var candidatos = ee.FeatureCollection.randomPoints({region: aoi, points: 300, seed: 2026});
+Map.addLayer(candidatos, {color: 'ffff00'}, '6c. Puntos propuestos para fotointerpretar', false);
 
-    // Valor del mapa en cada punto, más dNDVI, NDVI previo y cobertura para ver los errores
-    var muestras = mapaVal
-        .addBands(dNDVI)
-        .addBands(preI.select('NDVI').rename('NDVI_pre'))
-        .addBands(wcVal.rename('cobertura'))
-        .sampleRegions({collection: validacion, properties: ['clase', 'origen'],
-            scale: ESCALA, projection: PROY_MUESTREO, geometries: true, tileScale: 4});
+// Puntos fotointerpretados (81 dañados y 17 no dañados). Están escritos aquí
+// para que el repositorio reproduzca la matriz sin depender de capas
+// dibujadas en GEE. 'id' es el número del punto en la lista de candidatos.
+var puntosAfectado = ee.FeatureCollection([
+    ee.Feature(ee.Geometry.Point([-99.798145, 16.797727]), {id: 3}),
+    ee.Feature(ee.Geometry.Point([-99.944266, 16.933411]), {id: 4}),
+    ee.Feature(ee.Geometry.Point([-99.765933, 16.954766]), {id: 5}),
+    ee.Feature(ee.Geometry.Point([-99.961252, 16.949782]), {id: 6}),
+    ee.Feature(ee.Geometry.Point([-99.869926, 16.899394]), {id: 7}),
+    ee.Feature(ee.Geometry.Point([-99.795410, 16.817081]), {id: 8}),
+    ee.Feature(ee.Geometry.Point([-99.943651, 16.922929]), {id: 10}),
+    ee.Feature(ee.Geometry.Point([-99.842785, 16.791583]), {id: 11}),
+    ee.Feature(ee.Geometry.Point([-99.721759, 16.896716]), {id: 12}),
+    ee.Feature(ee.Geometry.Point([-99.922557, 16.949057]), {id: 17}),
+    ee.Feature(ee.Geometry.Point([-99.753264, 16.838933]), {id: 20}),
+    ee.Feature(ee.Geometry.Point([-99.799160, 16.905467]), {id: 21}),
+    ee.Feature(ee.Geometry.Point([-99.902729, 16.926729]), {id: 26}),
+    ee.Feature(ee.Geometry.Point([-99.757911, 16.827346]), {id: 28}),
+    ee.Feature(ee.Geometry.Point([-99.753113, 16.753063]), {id: 29}),
+    ee.Feature(ee.Geometry.Point([-99.922075, 16.849814]), {id: 30}),
+    ee.Feature(ee.Geometry.Point([-99.884783, 16.944343]), {id: 33}),
+    ee.Feature(ee.Geometry.Point([-99.930378, 16.897139]), {id: 34}),
+    ee.Feature(ee.Geometry.Point([-99.922590, 16.955745]), {id: 35}),
+    ee.Feature(ee.Geometry.Point([-99.887820, 16.951199]), {id: 36}),
+    ee.Feature(ee.Geometry.Point([-99.907841, 16.935384]), {id: 37}),
+    ee.Feature(ee.Geometry.Point([-99.828461, 16.863953]), {id: 38}),
+    ee.Feature(ee.Geometry.Point([-99.940514, 16.934151]), {id: 39}),
+    ee.Feature(ee.Geometry.Point([-99.801612, 16.908169]), {id: 40}),
+    ee.Feature(ee.Geometry.Point([-99.837252, 16.941651]), {id: 45}),
+    ee.Feature(ee.Geometry.Point([-99.864115, 16.901588]), {id: 46}),
+    ee.Feature(ee.Geometry.Point([-99.935775, 16.925315]), {id: 47}),
+    ee.Feature(ee.Geometry.Point([-99.832601, 16.866286]), {id: 49}),
+    ee.Feature(ee.Geometry.Point([-99.776730, 16.793109]), {id: 50}),
+    ee.Feature(ee.Geometry.Point([-99.933042, 16.904177]), {id: 53}),
+    ee.Feature(ee.Geometry.Point([-99.868566, 16.930493]), {id: 54}),
+    ee.Feature(ee.Geometry.Point([-99.906341, 16.896524]), {id: 56}),
+    ee.Feature(ee.Geometry.Point([-99.867861, 16.817149]), {id: 57}),
+    ee.Feature(ee.Geometry.Point([-99.933361, 16.930930]), {id: 58}),
+    ee.Feature(ee.Geometry.Point([-99.786032, 16.954870]), {id: 62}),
+    ee.Feature(ee.Geometry.Point([-99.790748, 16.824511]), {id: 63}),
+    ee.Feature(ee.Geometry.Point([-99.924526, 16.929163]), {id: 66}),
+    ee.Feature(ee.Geometry.Point([-99.816700, 16.923114]), {id: 68}),
+    ee.Feature(ee.Geometry.Point([-99.773638, 16.955460]), {id: 69}),
+    ee.Feature(ee.Geometry.Point([-99.775444, 16.799802]), {id: 74}),
+    ee.Feature(ee.Geometry.Point([-99.858137, 16.908302]), {id: 77}),
+    ee.Feature(ee.Geometry.Point([-99.854766, 16.826966]), {id: 78}),
+    ee.Feature(ee.Geometry.Point([-99.945405, 16.935756]), {id: 79}),
+    ee.Feature(ee.Geometry.Point([-99.962506, 16.900787]), {id: 80}),
+    ee.Feature(ee.Geometry.Point([-99.970751, 16.934191]), {id: 81}),
+    ee.Feature(ee.Geometry.Point([-99.962752, 16.949233]), {id: 85}),
+    ee.Feature(ee.Geometry.Point([-99.870436, 16.928677]), {id: 86}),
+    ee.Feature(ee.Geometry.Point([-99.769919, 16.918595]), {id: 89}),
+    ee.Feature(ee.Geometry.Point([-99.883948, 16.926450]), {id: 91}),
+    ee.Feature(ee.Geometry.Point([-99.857151, 16.939580]), {id: 92}),
+    ee.Feature(ee.Geometry.Point([-99.890657, 16.955345]), {id: 94}),
+    ee.Feature(ee.Geometry.Point([-99.788180, 16.884178]), {id: 95}),
+    ee.Feature(ee.Geometry.Point([-99.895830, 16.897474]), {id: 96}),
+    ee.Feature(ee.Geometry.Point([-99.905751, 16.930331]), {id: 97}),
+    ee.Feature(ee.Geometry.Point([-99.788954, 16.934793]), {id: 100}),
+    ee.Feature(ee.Geometry.Point([-99.864703, 16.907008]), {id: 102}),
+    ee.Feature(ee.Geometry.Point([-99.823196, 16.948578]), {id: 103}),
+    ee.Feature(ee.Geometry.Point([-99.724288, 16.821140]), {id: 105}),
+    ee.Feature(ee.Geometry.Point([-99.782999, 16.948193]), {id: 107}),
+    ee.Feature(ee.Geometry.Point([-99.885639, 16.926623]), {id: 108}),
+    ee.Feature(ee.Geometry.Point([-99.770277, 16.821696]), {id: 110}),
+    ee.Feature(ee.Geometry.Point([-99.821627, 16.933399]), {id: 114}),
+    ee.Feature(ee.Geometry.Point([-99.947082, 16.933036]), {id: 116}),
+    ee.Feature(ee.Geometry.Point([-99.741323, 16.905685]), {id: 118}),
+    ee.Feature(ee.Geometry.Point([-99.921465, 16.956112]), {id: 120}),
+    ee.Feature(ee.Geometry.Point([-99.724098, 16.919305]), {id: 122}),
+    ee.Feature(ee.Geometry.Point([-99.772970, 16.837775]), {id: 123}),
+    ee.Feature(ee.Geometry.Point([-99.784302, 16.854545]), {id: 124}),
+    ee.Feature(ee.Geometry.Point([-99.934390, 16.949003]), {id: 125}),
+    ee.Feature(ee.Geometry.Point([-99.844768, 16.815619]), {id: 127}),
+    ee.Feature(ee.Geometry.Point([-99.855618, 16.807620]), {id: 128}),
+    ee.Feature(ee.Geometry.Point([-99.775522, 16.819145]), {id: 129}),
+    ee.Feature(ee.Geometry.Point([-99.751578, 16.839843]), {id: 131}),
+    ee.Feature(ee.Geometry.Point([-99.744529, 16.861201]), {id: 132}),
+    ee.Feature(ee.Geometry.Point([-99.782606, 16.852924]), {id: 134}),
+    ee.Feature(ee.Geometry.Point([-99.724316, 16.828552]), {id: 137}),
+    ee.Feature(ee.Geometry.Point([-99.752268, 16.824294]), {id: 138}),
+    ee.Feature(ee.Geometry.Point([-99.927757, 16.937102]), {id: 139}),
+    ee.Feature(ee.Geometry.Point([-99.928979, 16.879792]), {id: 140}),
+    ee.Feature(ee.Geometry.Point([-99.754138, 16.917208]), {id: 142}),
+    ee.Feature(ee.Geometry.Point([-99.730432, 16.954535]), {id: 143})
+]);
 
-    var iguales = ee.Filter.equals({leftField: 'clase', rightField: 'pred'});
-    Map.addLayer(muestras.filter(iguales),       {color: 'ffffff'}, '6g. Aciertos (blanco)');
-    Map.addLayer(muestras.filter(iguales.not()), {color: '000000'}, '6h. Errores (negro)');
+var puntosNoAfectado = ee.FeatureCollection([
+    ee.Feature(ee.Geometry.Point([-99.729732, 16.919285]), {id: 2}),
+    ee.Feature(ee.Geometry.Point([-99.777450, 16.877530]), {id: 9}),
+    ee.Feature(ee.Geometry.Point([-99.753260, 16.885213]), {id: 13}),
+    ee.Feature(ee.Geometry.Point([-99.763082, 16.899639]), {id: 19}),
+    ee.Feature(ee.Geometry.Point([-99.737170, 16.948364]), {id: 23}),
+    ee.Feature(ee.Geometry.Point([-99.754075, 16.948483]), {id: 25}),
+    ee.Feature(ee.Geometry.Point([-99.752636, 16.869849]), {id: 27}),
+    ee.Feature(ee.Geometry.Point([-99.819847, 16.956003]), {id: 31}),
+    ee.Feature(ee.Geometry.Point([-99.777669, 16.885122]), {id: 44}),
+    ee.Feature(ee.Geometry.Point([-99.758939, 16.943765]), {id: 51}),
+    ee.Feature(ee.Geometry.Point([-99.809889, 16.955319]), {id: 60}),
+    ee.Feature(ee.Geometry.Point([-99.767376, 16.893477]), {id: 76}),
+    ee.Feature(ee.Geometry.Point([-99.729687, 16.858724]), {id: 88}),
+    ee.Feature(ee.Geometry.Point([-99.751169, 16.926258]), {id: 98}),
+    ee.Feature(ee.Geometry.Point([-99.749488, 16.928433]), {id: 99}),
+    ee.Feature(ee.Geometry.Point([-99.752102, 16.924627]), {id: 104}),
+    ee.Feature(ee.Geometry.Point([-99.727616, 16.955087]), {id: 111})
+]);
 
-    // Filas = referencia, columnas = mapa (0 no dañado, 1 dañado)
-    var matriz = muestras.errorMatrix('clase', 'pred');
-    print('6. Matriz de confusión:', matriz);
-    print('6. Exactitud global:', matriz.accuracy());
-    print('6. Kappa:', matriz.kappa());
-    print('6. Exactitud del productor [no dañado, dañado]:', matriz.producersAccuracy());
-    print('6. Exactitud del usuario [no dañado, dañado]:', matriz.consumersAccuracy());
+// La propiedad 'clase' se asigna aquí (1 = dañado, 0 = no dañado)
+var validacion = puntosAfectado.map(function (f) { return f.set('clase', 1); })
+    .merge(puntosNoAfectado.map(function (f) { return f.set('clase', 0); }));
 
-    // ----- 6.5 ERRORES Y EXPORTACIÓN --------------------------------------
+print('6. Nº de puntos por clase:', validacion.aggregate_histogram('clase'));
+Map.addLayer(validacion.filter(ee.Filter.eq('clase', 1)), {color: 'ff0000'}, '6d. Puntos de referencia: dañado');
+Map.addLayer(validacion.filter(ee.Filter.eq('clase', 0)), {color: '00ff00'}, '6e. Puntos de referencia: no dañado');
 
-    // Omisión: era daño y el mapa no lo marca. Comisión: el mapa marca daño y no lo hay.
-    var omisiones  = muestras.filter(ee.Filter.and(ee.Filter.eq('clase', 1), ee.Filter.eq('pred', 0)));
-    var comisiones = muestras.filter(ee.Filter.and(ee.Filter.eq('clase', 0), ee.Filter.eq('pred', 1)));
-    print('6. Omisiones:', omisiones);
-    print('6. Comisiones:', comisiones);
-    print('6. Errores por cobertura:', muestras.filter(iguales.not()).aggregate_histogram('cobertura'));
+// ----- 6.3 VALOR PREDICHO EN CADA PUNTO ------------------------------------
 
-    // Tabla de puntos a Drive (pestaña Tasks)
-    Export.table.toDrive({collection: muestras, description: 'GrupoD_validacion_puntos',
-        fileFormat: 'CSV'});
-} else {
-    print('6. Todavía no hay puntos etiquetados (usar el panel del apartado 6.3).');
-}
+// Además de la predicción se guarda la cobertura, para ver dónde falla el mapa
+var muestras = pred.addBands(wcVal.rename('cobertura')).sampleRegions({
+    collection: validacion, properties: ['clase'], scale: ESCALA, geometries: true, tileScale: 4
+});
+print('6. Muestras (clase = referencia, pred = mapa):', muestras.limit(10));
+
+// Aciertos y errores en el mapa
+var iguales = ee.Filter.equals({leftField: 'clase', rightField: 'pred'});
+Map.addLayer(muestras.filter(iguales),       {color: 'ffffff'}, '6f. Aciertos (blanco)');
+Map.addLayer(muestras.filter(iguales.not()), {color: '000000'}, '6g. Errores (negro)');
+
+// ----- 6.4 MATRIZ DE CONFUSIÓN Y MÉTRICAS ----------------------------------
+var matriz = muestras.errorMatrix('clase', 'pred');
+print('6. Matriz de confusión (filas = referencia, columnas = mapa; 0 = no dañado, 1 = dañado):', matriz);
+print('6. Exactitud global:', matriz.accuracy());
+print('6. Kappa:', matriz.kappa());
+print('6. Exactitud del productor por clase (1 − omisión):', matriz.producersAccuracy());
+print('6. Exactitud del usuario por clase (1 − comisión):', matriz.consumersAccuracy());
+
+// ----- 6.5 ANÁLISIS DE ERRORES ---------------------------------------------
+
+// Omisión: era daño y el mapa no lo marca. Comisión: el mapa marca daño y no lo hay.
+print('6. Omisiones (dañado según la referencia, no dañado en el mapa):',
+    muestras.filter(ee.Filter.and(ee.Filter.eq('clase', 1), ee.Filter.eq('pred', 0))).size());
+print('6. Comisiones (no dañado según la referencia, dañado en el mapa):',
+    muestras.filter(ee.Filter.and(ee.Filter.eq('clase', 0), ee.Filter.eq('pred', 1))).size());
+print('6. Errores por cobertura WorldCover:', muestras.filter(iguales.not()).aggregate_histogram('cobertura'));
+
+// Tabla de puntos a Drive (pestaña Tasks), como las tablas de S3_1
+Export.table.toDrive({collection: muestras, description: 'GrupoD_validacion_puntos', fileFormat: 'CSV'});
 
 // ===== 7. MEJORAS OPCIONALES (hasta +0,5) ====================================
 
 // ----- 7.1 RANDOM FOREST FRENTE AL UMBRAL (S3_3, bloque 6) -----------------
 
-// Usamos los mismos puntos de la sección 6: 70 % para entrenar y 30 % para probar.
-// El umbral también se evalúa solo con los puntos de prueba para que sea justo.
-// Si hay pocos puntos de una clase, el RF puede quedarse con una sola clase y
-// falla, así que solo se ejecuta si hay al menos MIN_PUNTOS_RF de cada una.
-var MIN_PUNTOS_RF = 10;
-var nMinClase = (validacion === null) ? 0 : Math.min(
-    validacion.filter(ee.Filter.eq('clase', 0)).size().getInfo(),
-    validacion.filter(ee.Filter.eq('clase', 1)).size().getInfo());
-if (validacion !== null && nMinClase < MIN_PUNTOS_RF) {
-    print('7.1 Random Forest sin ejecutar: hacen falta ' + MIN_PUNTOS_RF +
-        ' puntos de cada clase y hay ' + nMinClase + ' en la que menos tiene.');
-}
-if (validacion !== null && nMinClase >= MIN_PUNTOS_RF) {
-    // Variables para el RF: bandas POST, NDVI antes y después, NBR después, dNDVI y dNBR
-    var predictores = post.select(BANDAS)
-        .addBands(preI.select('NDVI').rename('NDVI_pre'))
-        .addBands(postI.select('NDVI').rename('NDVI_post'))
-        .addBands(postI.select('NBR').rename('NBR_post'))
-        .addBands(dNDVI).addBands(dNBR);
+// Predictores: bandas post + índices; entrenamiento con el 70 % de los puntos
+var predictores = post
+    .addBands(postI.select('NDVI').rename('NDVI_post'))
+    .addBands(postI.select('NBR').rename('NBR_post'))
+    .addBands(dNDVI)
+    .addBands(dNBR);
 
-    // Partimos de 'muestras' para que cada punto tenga el mismo 'pred' que en la sección 6
-    var datosRF = predictores.sampleRegions({
-        collection: muestras, properties: ['clase', 'pred'],
-        scale: ESCALA, projection: PROY_MUESTREO, tileScale: 4
-    }).randomColumn('azar', 7);
+// Se guarda también 'pred' para comparar el umbral con los mismos puntos de prueba
+var datos = predictores.addBands(pred).sampleRegions({
+    collection: validacion, properties: ['clase'], scale: ESCALA, tileScale: 4
+}).randomColumn('azar', 7);
+var entrenamiento = datos.filter(ee.Filter.lt('azar', 0.7));
+var prueba        = datos.filter(ee.Filter.gte('azar', 0.7));
+print('7.1 Puntos de entrenamiento / prueba:', entrenamiento.size(), prueba.size());
 
-    // División 70/30 con semilla fija
-    var entrenamiento = datosRF.filter(ee.Filter.lt('azar', 0.7));
-    var prueba        = datosRF.filter(ee.Filter.gte('azar', 0.7));
-    print('7.1 Puntos de prueba por clase:', prueba.aggregate_histogram('clase'));
-    print('7.1 Puntos de entrenamiento y de prueba:', entrenamiento.size(), prueba.size());
+var rf = ee.Classifier.smileRandomForest(100).train({
+    features: entrenamiento, classProperty: 'clase', inputProperties: predictores.bandNames()
+});
 
-    var rf = ee.Classifier.smileRandomForest({numberOfTrees: 100, seed: 7}).train({
-        features: entrenamiento, classProperty: 'clase', inputProperties: predictores.bandNames()
-    });
+// Clasificación solo en vegetación, igual que el mapa del umbral
+var clasificado = predictores.classify(rf).updateMask(esVegetacion).unmask(0).clip(aoi);
+Map.addLayer(clasificado.selfMask(), {palette: ['ff00ff']}, '7a. Clasificación Random Forest', false);
 
-    // Mapa del RF solo en vegetación, igual que el del umbral
-    var mapaRF = predictores.classify(rf).updateMask(esVegetacion).unmask(0)
-        .rename('rf').toInt().clip(aoi);
-    Map.addLayer(mapaRF.selfMask(), {palette: ['ff00ff']}, '7a. Dañado según Random Forest', false);
-    Map.addLayer(mapaVal.add(mapaRF.multiply(2)).selfMask(),
-        {min: 1, max: 3, palette: ['ffa500', 'ff00ff', '800000']},
-        '7b. Umbral vs RF (naranja: solo umbral, rosa: solo RF, granate: los dos)', false);
+// Comparación con el método de umbral: 1 = solo umbral, 2 = solo RF, 3 = ambos
+Map.addLayer(pred.add(clasificado.multiply(2)).selfMask(),
+    {min: 1, max: 3, palette: ['ffa500', 'ff00ff', '800000']},
+    '7b. Umbral frente a RF (naranja: solo umbral, rosa: solo RF, granate: ambos)', false);
 
-    var matrizRF     = prueba.classify(rf).errorMatrix('clase', 'classification');
-    var matrizUmbral = prueba.errorMatrix('clase', 'pred');
-    print('7.1 Matriz RF (prueba):', matrizRF);
-    print('7.1 Exactitud RF (prueba):', matrizRF.accuracy());
-    print('7.1 Matriz umbral (prueba):', matrizUmbral);
-    print('7.1 Exactitud umbral (prueba):', matrizUmbral.accuracy());
-    print('7.1 Importancia de las variables:', ee.Dictionary(rf.explain()).get('importance'));
+// Las dos matrices con los mismos puntos de prueba (los que el RF no ha visto)
+var matrizRF     = prueba.classify(rf).errorMatrix('clase', 'classification');
+var matrizUmbral = prueba.errorMatrix('clase', 'pred');
+print('7.1 Matriz RF (puntos de prueba):', matrizRF);
+print('7.1 Exactitud RF (prueba):', matrizRF.accuracy());
+print('7.1 Matriz umbral (mismos puntos de prueba):', matrizUmbral);
+print('7.1 Exactitud umbral (prueba):', matrizUmbral.accuracy());
+print('7.1 Importancia de las variables:', ee.Dictionary(rf.explain()).get('importance'));
 
-    // Hectáreas dañadas con cada método
-    var HA7 = ee.Image.pixelArea().divide(1e4);
-    print('7.1 Hectáreas dañadas (umbral y RF):', HA7.multiply(mapaVal).rename('umbral_ha')
-        .addBands(HA7.multiply(mapaRF).rename('rf_ha'))
-        .reduceRegion({reducer: ee.Reducer.sum(), geometry: aoi, scale: ESCALA,
-            maxPixels: 1e10, tileScale: 4}));
-}
+// Superficie dañada con cada método, con la función ha() de la sección 4
+print('7.1 Superficie dañada con el umbral (ha):', ha(pred));
+print('7.1 Superficie dañada con RF (ha):', ha(clasificado));
 
-// ----- 7.2 SERIE TEMPORAL: ¿SE RECUPERA LA VEGETACIÓN? ---------------------
+// ----- 7.2 SERIE TEMPORAL: ¿SE RECUPERA LA VEGETACIÓN? (S2_2 / sesion_2b.js) -
 
 // NDVI medio de la zona dañada y de la no dañada desde julio de 2023 hasta
 // diciembre de 2024. Si las dos curvas se vuelven a juntar, la vegetación se ha
-// recuperado.
-// Tarda bastante y si va junto con lo demás GEE da "memory capacity exceeded",
-// así que está desactivado. Ponerlo en true solo para sacar el gráfico.
-var CALCULAR_SERIE_7_2 = false;
+// recuperado. Tarda bastante y si va junto con lo demás GEE puede dar
+// "memory capacity exceeded", así que está desactivado: ponerlo en true solo
+// para sacar el gráfico.
+var CALCULAR_SERIE = false;
 
-if (CALCULAR_SERIE_7_2) {
-    var zonaDanada   = mapaVal.eq(1);
-    var zonaNoDanada = mapaVal.eq(0).and(esVegetacion);
-    var s2Serie = S2.filterBounds(aoi).filterDate('2023-07-01', '2024-12-31')
+if (CALCULAR_SERIE) {
+    var s2col = S2.filterBounds(aoi).filterDate('2023-07-01', '2024-12-31')
         .filter(ee.Filter.lt('CLOUDY_PIXEL_PERCENTAGE', 60));
-    var csSerie = CS.filterBounds(aoi).filterDate('2023-07-01', '2024-12-31');
-    // El AOI cae entre dos teselas: juntamos las de cada día en un mosaico
-    var diasSerie = s2Serie.aggregate_array('system:time_start')
-        .map(function (t) { return ee.Date(t).format('YYYY-MM-dd'); }).distinct();
-    var serieNDVI = ee.ImageCollection.fromImages(diasSerie.map(function (d) {
-        var f = ee.Date.parse('YYYY-MM-dd', d);
-        var img = s2Serie.filterDate(f, f.advance(1, 'day')).mosaic();
-        var cs  = csSerie.filterDate(f, f.advance(1, 'day')).mosaic();
-        var ndvi = img.normalizedDifference(['B8', 'B4'])
+    var cscol = CS.filterBounds(aoi).filterDate('2023-07-01', '2024-12-31');
+
+    // El AOI cae entre dos teselas: se une lo de cada día en un mosaico y
+    // después se enmascara (igual que en sesion_2b.js)
+    var imagenDia = function (fecha) {
+        var f = ee.Date.parse('YYYY-MM-dd', fecha);
+        var s2 = s2col.filterDate(f, f.advance(1, 'day')).mosaic();
+        var cs = cscol.filterDate(f, f.advance(1, 'day')).mosaic();
+        var ndvi = s2.normalizedDifference(['B8', 'B4'])
             .updateMask(cs.select('cs_cdf').gte(0.60));
-        return ndvi.updateMask(zonaDanada).rename('NDVI_danado')
-            .addBands(ndvi.updateMask(zonaNoDanada).rename('NDVI_no_danado'))
+        return ndvi.updateMask(pred.eq(1)).rename('NDVI_danado')
+            .addBands(ndvi.updateMask(pred.eq(0).and(esVegetacion)).rename('NDVI_no_danado'))
             .set('system:time_start', f.millis());
-    }));
-    print('7.2 Fechas en la serie:', serieNDVI.size());
+    };
+
+    // Lista de días con imagen (solo metadatos)
+    var diasSerie = function (coleccion) {
+        return coleccion.aggregate_array('system:time_start')
+            .map(function (t) { return ee.Date(t).format('YYYY-MM-dd'); })
+            .distinct();
+    };
+    // Días con Sentinel-2 y también con Cloud Score+
+    var dias = diasSerie(s2col).filter(ee.Filter.inList('item', diasSerie(cscol)));
+    print('7.2 Días en la serie:', dias.length());
+
+    var serie = ee.ImageCollection.fromImages(dias.map(imagenDia));
+
     // A 100 m para que el gráfico no tarde tanto (es una media de muchos píxeles)
     print(ui.Chart.image.series({
-        imageCollection: serieNDVI, region: aoi, reducer: ee.Reducer.mean(), scale: 100
+        imageCollection: serie, region: aoi, reducer: ee.Reducer.mean(), scale: 100
     }).setOptions({
         title: '7.2 NDVI medio: zona dañada y no dañada (Otis, 25 oct 2023)',
-        vAxis: {title: 'NDVI'}, hAxis: {title: 'Fecha'}, lineWidth: 1, pointSize: 3,
+        vAxis: {title: 'NDVI'}, lineWidth: 1, pointSize: 3,
         series: {0: {color: 'red'}, 1: {color: 'green'}}
     }));
 } else {
-    print('7.2 Serie temporal desactivada (CALCULAR_SERIE_7_2 = false).');
+    print('7.2 Serie temporal desactivada (CALCULAR_SERIE = false).');
 }
 
 // ===== 8. RESULTADO FINAL (S3_4 / sesion_3_4.js) =============================
