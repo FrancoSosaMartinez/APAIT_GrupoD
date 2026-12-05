@@ -300,11 +300,79 @@ print(ui.Chart.feature.byFeature({features: pasos, xProperty: 'paso', yPropertie
         colors: ['a50026']}));
 
 // ===== 5. SUPERFICIES (S3_1 / sesion_3_1.js) =================================
-// TODO: hectáreas totales con pixelArea y tileScale.
-// TODO: hectáreas por clase de daño.
 // TODO: hectáreas por cobertura WorldCover.
 // TODO: hectáreas por franja de distancia a la costa (o celdas de una malla).
 // TODO: exportar tablas a CSV.
+
+// Área media de un pixel a la escala de trabajo (m2): a 20 m debe salir unos 400m2
+print('5. Área media de un píxel a ' + ESCALA + ' m (m²):', ee.Image.pixelArea().reduceRegion({
+    reducer: ee.Reducer.mean(), geometry: aoi, scale: ESCALA, maxPixels: 1e10
+}).get('area'));
+
+// Imagen de hectáreas por píxel (m2 / 10.000): se multiplica por cualquier máscara 0/1.
+var HA = ee.Image.pixelArea().divide(1e4).rename('ha');
+
+// Superficie dañada: suma del área real de cada píxel dañado (no se cuentan píxeles).
+// tileScale: 4 reparte el cálculo en teselas más pequeñas (evita errores de memoria).
+var haTotal = danado.multiply(HA).rename('ha').reduceRegion({
+    reducer: ee.Reducer.sum(), geometry: aoi, scale: ESCALA, maxPixels: 1e10, tileScale: 4
+}).get('ha');
+print('5. Superficie de vegetación dañada (ha):', haTotal);
+
+// La escala importa: la misma máscara medida a otras escalas da otra superficie.
+[20, 60, 200].forEach(function (s) {
+    print('5. Superficie a ' + s + ' m (ha):', danado.multiply(HA).rename('ha').reduceRegion({
+        reducer: ee.Reducer.sum(), geometry: aoi, scale: s, maxPixels: 1e10, tileScale: 4
+    }).get('ha'));
+});
+
+// Límites de dNDVI para las clases de daño. El dNDVI no tiene clases estándar así que se fijan a partir del histograma de la sección 3.
+var LIMITE_MODERADO = 0.20;
+var LIMITE_FUERTE   = 0.35;
+
+// Clases de daño: 1 = leve (por debajo de 0.20), 2 = moderado (0.20-0.35), 3 = fuerte (0.35 o más).Se parte de 1 en todo el mapa final, así los píxeles que añadió el filtro de moda
+// también tienen clase y la suma de las clases coincide con la superficie total.
+var claseDano = ee.Image(1)
+    .where(dNDVI.gte(LIMITE_MODERADO), 2)
+    .where(dNDVI.gte(LIMITE_FUERTE), 3)
+    .updateMask(danado).unmask(0).rename('clase').toByte().clip(aoi);
+
+// Colores y nombres de las clases (también se usan en la leyenda de la sección 8).
+var PALETA_DANO  = ['ffffff', 'fee08b', 'f46d43', 'a50026'];
+var NOMBRES_DANO = ['Sin daño', 'Leve', 'Moderado', 'Fuerte'];
+Map.addLayer(claseDano.selfMask(), {min: 0, max: 3, palette: PALETA_DANO}, '5a. Clases de daño');
+
+// Superficie por clase con el reductor agrupado: suma las hectáreas de cada valor de la banda.
+// Devuelve una FeatureCollection {clase, nombre, ha} lista para tabla y gráfico.
+function areaPorClase(imgClases, banda, nombres) {
+    var grupos = HA.addBands(imgClases.select(banda)).reduceRegion({
+        reducer: ee.Reducer.sum().group({groupField: 1, groupName: 'clase'}),
+        geometry: aoi, scale: ESCALA, maxPixels: 1e10, tileScale: 4
+    }).get('groups');
+    return ee.FeatureCollection(ee.List(grupos).map(function (g) {
+        g = ee.Dictionary(g);
+        var clase = ee.Number(g.get('clase'));
+        return ee.Feature(null, {
+            clase: clase,
+            nombre: ee.Dictionary(nombres).get(clase.format('%d'), clase.format('%d')),
+            ha: ee.Number(g.get('sum')).round()
+        });
+    }));
+}
+
+// Hectáreas por clase de daño (selfMask para no contar la clase 0 = sin daño)
+var nombresDano = {'1': 'Leve', '2': 'Moderado', '3': 'Fuerte'};
+var haClases = areaPorClase(claseDano.selfMask(), 'clase', nombresDano);
+print('5. Hectáreas por clase de daño:', haClases);
+
+// Comprobación: la suma de las clases debe coincidir con la superficie total de 5.1.
+print('5. Suma de las clases (ha):', haClases.aggregate_sum('ha'));
+
+// Gráfico de barras con las hectáreas de cada clase.
+print(ui.Chart.feature.byFeature({features: haClases, xProperty: 'nombre', yProperties: ['ha']})
+    .setChartType('ColumnChart')
+    .setOptions({title: '5. Hectáreas por clase de daño', legend: {position: 'none'},
+        colors: ['f46d43'], vAxis: {title: 'ha'}}));
 
 // ===== 6. VALIDACIÓN (S3_3 / sesion_3_3.js) ==================================
 
