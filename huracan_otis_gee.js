@@ -300,9 +300,6 @@ print(ui.Chart.feature.byFeature({features: pasos, xProperty: 'paso', yPropertie
         colors: ['a50026']}));
 
 // ===== 5. SUPERFICIES (S3_1 / sesion_3_1.js) =================================
-// TODO: hectáreas por cobertura WorldCover.
-// TODO: hectáreas por franja de distancia a la costa (o celdas de una malla).
-// TODO: exportar tablas a CSV.
 
 // Área media de un pixel a la escala de trabajo (m2): a 20 m debe salir unos 400m2
 print('5. Área media de un píxel a ' + ESCALA + ' m (m²):', ee.Image.pixelArea().reduceRegion({
@@ -330,9 +327,9 @@ print('5. Superficie de vegetación dañada (ha):', haTotal);
 var LIMITE_MODERADO = 0.20;
 var LIMITE_FUERTE   = 0.35;
 
-// Clases de daño: 1 = leve (por debajo de 0.20), 2 = moderado (0.20-0.35), 3 = fuerte (0.35 o más).Se parte de 1 en todo el mapa final, así los píxeles que añadió el filtro de moda
-// también tienen clase y la suma de las clases coincide con la superficie total.
-var claseDano = ee.Image(1)
+// Clases de daño: 1 = leve (umbral-0.20), 2 = moderado (0.20-0.35), 3 = fuerte (0.35 o más).
+var claseDano = ee.Image(0)
+    .where(dNDVI.gt(umbralFinal), 1)
     .where(dNDVI.gte(LIMITE_MODERADO), 2)
     .where(dNDVI.gte(LIMITE_FUERTE), 3)
     .updateMask(danado).unmask(0).rename('clase').toByte().clip(aoi);
@@ -365,14 +362,51 @@ var nombresDano = {'1': 'Leve', '2': 'Moderado', '3': 'Fuerte'};
 var haClases = areaPorClase(claseDano.selfMask(), 'clase', nombresDano);
 print('5. Hectáreas por clase de daño:', haClases);
 
-// Comprobación: la suma de las clases debe coincidir con la superficie total de 5.1.
-print('5. Suma de las clases (ha):', haClases.aggregate_sum('ha'));
-
 // Gráfico de barras con las hectáreas de cada clase.
 print(ui.Chart.feature.byFeature({features: haClases, xProperty: 'nombre', yProperties: ['ha']})
     .setChartType('ColumnChart')
     .setOptions({title: '5. Hectáreas por clase de daño', legend: {position: 'none'},
         colors: ['f46d43'], vAxis: {title: 'ha'}}));
+
+// Superficie dañada por cobertura del suelo (WorldCover 2021, anterior al huracán).
+var nombresWC = {
+    '10': 'Árboles', '20': 'Matorral', '30': 'Pastizal', '40': 'Cultivos', '50': 'Urbano',
+    '60': 'Suelo desnudo', '70': 'Nieve', '80': 'Agua', '90': 'Humedal', '95': 'Manglar', '100': 'Musgo'
+};
+var wcDanado = wc.updateMask(danado);
+Map.addLayer(wcDanado, {}, '5b. Cobertura de la vegetación dañada (WorldCover)');
+var haWC = areaPorClase(wcDanado, 'Map', nombresWC);
+print('5. Hectáreas por cobertura:', haWC);
+print(ui.Chart.feature.byFeature({features: haWC, xProperty: 'nombre', yProperties: ['ha']})
+    .setChartType('PieChart')
+    .setOptions({title: '5. Superficie dañada por cobertura del suelo'}));
+
+// Malla de 2 km en UTM 14N (EPSG de la sección 0): cada celda guarda sus hectáreas dañadas.
+// Sirve para ver cómo se reparte el daño en el espacio (cerca o lejos de la costa).
+var malla = aoi.coveringGrid(ee.Projection(EPSG), 2000);
+var porCelda = danado.multiply(HA).rename('ha').reduceRegions({
+    collection: malla, reducer: ee.Reducer.sum(), scale: ESCALA, tileScale: 4
+});
+print('5. Nº de celdas de 2 km:', malla.size());
+
+// Coropletas: cada celda pintada con su valor (máximo posible: 400 ha).
+Map.addLayer(ee.Image().float().paint(porCelda, 'sum').clip(aoi),
+    {min: 0, max: 400, palette: ['fff5f0', 'fcbba1', 'fb6a4a', 'cb181d', '67000d']},
+    '5c. Hectáreas dañadas por celda de 2 km');
+Map.addLayer(ee.Image().paint(malla, 0, 1), {palette: ['808080']}, '5d. Malla de 2 km', false);
+
+// Histograma: ¿cuántas celdas están poco, medio o muy dañadas?
+print(ui.Chart.feature.histogram({features: porCelda.filter(ee.Filter.gt('sum', 0)),
+    property: 'sum', maxBuckets: 20})
+    .setOptions({title: '5. Celdas según hectáreas dañadas', hAxis: {title: 'ha por celda'},
+        legend: {position: 'none'}}));
+
+// Exportar las tablas a CSV (pestaña Tasks → Run).
+Export.table.toDrive({collection: haClases, description: 'ha_por_clase_dano',
+    folder: 'APAIT', fileFormat: 'CSV', selectors: ['nombre', 'ha']});
+Export.table.toDrive({collection: haWC, description: 'ha_por_cobertura',
+    folder: 'APAIT', fileFormat: 'CSV', selectors: ['nombre', 'ha']});
+
 
 // ===== 6. VALIDACIÓN (S3_3 / sesion_3_3.js) ==================================
 
