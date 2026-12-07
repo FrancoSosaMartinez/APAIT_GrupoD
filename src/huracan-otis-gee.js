@@ -540,6 +540,74 @@ print('6. Kappa:', matriz.kappa());
 print('6. Exactitud del productor por clase (1 − omisión):', matriz.producersAccuracy());
 print('6. Exactitud del usuario por clase (1 − comisión):', matriz.consumersAccuracy());
 
+// ----- 6.5 PRODUCTO DE REFERENCIA: COPERNICUS EMSR703 (daño estructural) --
+
+// El producto de referencia (EMSR703) mide el daño estructural después del huracan
+// el objetivo de la comparación es ver si las capas de daño estructural y daño a la vegetación quedan separadas
+
+// Edificaciones dañadas identificadas por Copernicus EMSR703
+// Cambiar TU_PROYECTO por el id del proyecto gee y cargar los assets en gee
+var estructuralAOI01 = ee.FeatureCollection(
+    'projects/TU_PROYECTO/assets/EMSR703_AOI01'
+);
+
+var estructuralAOI02 = ee.FeatureCollection(
+    'projects/TU_PROYECTO/assets/EMSR703_AOI02'
+);
+
+// Unimos las dos áreas
+var estructural = estructuralAOI01.merge(estructuralAOI02)
+    .filterBounds(aoi);
+
+// Seleccionamos edificaciones dañadas y destruidas
+var estructuralDanado = estructural.filter(
+    ee.Filter.inList('damage_gra', ['Damaged', 'Destroyed'])
+);
+
+// Convertimos los polígonos de edificaciones en un raster binario:
+// 1 = edificación dañada o destruida
+// 0 = resto de píxeles
+var ref = ee.Image(0).byte()
+    .paint(estructuralDanado, 1)
+    .rename('ref')
+    .clip(aoi)
+    .unmask(0);
+
+// Mostramos las edificaciones de referencia
+Map.addLayer(
+    ref.selfMask(),
+    {palette: ['0000ff']},
+    '6h. Referencia Copernicus EMSR703'
+);
+
+// Mapa de acuerdo: 1 = solo referencia, 2 = solo nuestro mapa, 3 = ambos
+var acuerdo = pred.multiply(2).add(ref).selfMask();
+
+Map.addLayer(acuerdo, {min: 1, max: 3, palette: ['0000ff', 'ff0000', '800080']},
+    '6i. Acuerdo (azul: solo Copernicus · rojo: solo nuestro · morado: ambos)'
+);
+
+// Superficie en hectáreas
+var HA = ee.Image.pixelArea().divide(1e4);
+
+// Superficie según nuestro mapa
+print('6. Superficie según nuestro mapa (ha):', pred.multiply(HA).reduceRegion({
+    reducer: ee.Reducer.sum(), geometry: aoi, scale: ESCALA, maxPixels: 1e10, tileScale: 4
+}).get('pred'));
+
+// Superficie según Copernicus
+print('6. Superficie según Copernicus (ha):', ref.multiply(HA).reduceRegion({
+    reducer: ee.Reducer.sum(), geometry: aoi, scale: ESCALA, maxPixels: 1e10, tileScale: 4
+}).get('ref'));
+
+// Hectáreas por combinación
+var haAcuerdo = ee.List(HA.addBands(acuerdo.rename('acuerdo')).reduceRegion({
+    reducer: ee.Reducer.sum().group({groupField: 1, groupName: 'acuerdo'}),
+    geometry: aoi, scale: ESCALA, maxPixels: 1e10, tileScale: 4
+}).get('groups'));
+
+print('6. Hectáreas por combinación (1 solo Copernicus · 2 solo nuestro · 3 ambos):', haAcuerdo);
+
 // ===== 7. MEJORAS OPCIONALES (hasta +0,5) ====================================
 
 // Random Forest
