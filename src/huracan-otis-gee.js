@@ -699,3 +699,32 @@ panel.add(ui.Chart.feature.byFeature({features: haClases, xProperty: 'nombre', y
     .setOptions({title: 'Hectáreas por clase de daño', legend: {position: 'none'}, colors: ['f46d43'], vAxis: {minValue: 0}}));
 panel.add(ui.Label('APAIT · Grado en Ingeniería Informática · Grupo D', {fontSize: '11px', color: '888888'}));
 ui.root.insert(0, panel);
+
+// Exportaciones a Google Drive (pestaña Tasks y luego Run en cada una).
+// Sistema de referencia: UTM 14N (EPSG de la sección 0), el que pide el enunciado.
+
+// Ráster de clases de daño (GeoTIFF, 1 byte por píxel)
+Export.image.toDrive({
+    image: claseDano, description: 'clases_dano_otis', folder: 'APAIT',
+    region: aoi, scale: ESCALA, crs: EPSG, maxPixels: 1e10
+});
+
+// dNDVI continuo (GeoTIFF en coma flotante)
+Export.image.toDrive({
+    image: dNDVI.toFloat(), description: 'dNDVI_otis', folder: 'APAIT',
+    region: aoi, scale: ESCALA, crs: EPSG, maxPixels: 1e10
+});
+
+// Perímetro de la vegetación dañada (Shapefile)
+Export.table.toDrive({
+    collection: perimetro, description: 'perimetro_otis', folder: 'APAIT', fileFormat: 'SHP'
+});
+
+// Composite POST en color SWIR, como imagen RGB de 8 bits para figuras
+Export.image.toDrive({
+    image: post.visualize({bands: ['B12', 'B8', 'B4'], min: 0, max: 0.4}),
+    description: 'composite_post_rgb_otis', folder: 'APAIT',
+    region: aoi, scale: ESCALA, crs: EPSG, maxPixels: 1e10
+});
+
+print('8. Exportaciones preparadas: abrid la pestaña Tasks y pulsad Run en cada una.');
