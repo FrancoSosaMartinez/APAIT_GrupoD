@@ -18,6 +18,38 @@ Integrantes: ASIER RIOJA PERALES, CARLOS SÁNCHEZ HERRERO y FRANCO ALDAIR SOSA M
 
 | Parámetro | Valor |
 | --- | --- |
+| `LIMITE_MODERADO` | 0.20 (dNDVI, límite entre daño leve y moderado; sección 5) |
+| `LIMITE_FUERTE` | 0.35 (dNDVI, límite entre daño moderado y fuerte; sección 5) |
+| Malla | Celdas de 2 km en EPSG:32614 (sección 5) |
+
+## Resultados y exportaciones (secciones 5 y 8)
+
+### Cifras y figuras
+
+| Sección | Qué genera |
+| --- | --- |
+| 5 | Superficie de vegetación dañada: **21 526 ha** (consola, a 20 m) y efecto de la escala (20, 60 y 200 m) |
+| 5 | Hectáreas por clase de daño: Leve 6 354, Moderado 8 626, Fuerte 6 559 (consola, gráfico de barras, capa `5a`) |
+| 5 | Hectáreas por cobertura WorldCover: Árboles 15 400, Matorral 2 289, Pastizal 2 893, Cultivos 957 (consola, gráfico de sectores, capa `5b`) |
+| 5 | Hectáreas dañadas por celda de 2 km (capa `5c` e histograma de celdas) |
+| 8 | Mapa final: capas `8b` (clases de daño) y `8c` (perímetro), leyenda y panel lateral con título, sensor, fechas, cifra principal y gráfico |
+
+La suma por clases y por coberturas (21 539 ha) difiere en 13 ha (0,06 %) del total por la ponderación de los píxeles del borde del AOI.
+
+Para obtener la figura final, en **Layers** se desactivan todas las capas salvo `8b` y `8c`.
+
+### Exportaciones
+
+Se crean en la pestaña **Tasks** (pulsar **Run** en cada una) y se guardan en la carpeta `APAIT` de Google Drive, en EPSG:32614:
+
+| Archivo | Formato | Sección |
+| --- | --- | --- |
+| `ha_por_clase_dano` | CSV | 5 |
+| `ha_por_cobertura` | CSV | 5 |
+| `clases_dano_otis` | GeoTIFF | 8 |
+| `dNDVI_otis` | GeoTIFF | 8 |
+| `perimetro_otis` | Shapefile | 8 |
+| `composite_post_rgb_otis` | GeoTIFF (RGB) | 8 |
 
 ## Assets propios
 
