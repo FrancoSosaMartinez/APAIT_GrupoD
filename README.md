@@ -1,9 +1,17 @@
-# APAIT · Proyecto GEE · Grupo D
-
+# APAIT | Proyecto GEE  - Grupo D
+ 
 **Huracán Otis en Acapulco (Guerrero, México), 25 de octubre de 2023**
-
+ 
 Integrantes: ASIER RIOJA PERALES, CARLOS SÁNCHEZ HERRERO y FRANCO ALDAIR SOSA MARTÍNEZ
 
+## Contenido del repositorio
+ 
+| Ruta | Qué es |
+| --- | --- |
+| `src/huracan-otis-gee.js` | Script completo de Earth Engine (secciones 0 a 8) |
+| `data/copernicus/EMSR703/AOI01/EMSR703_AOI01.zip` | Shapefile de Copernicus EMS, zona de ciudad y costa (asset de la sección 6.5) |
+| `data/copernicus/EMSR703/AOI02/EMSR703_AOI02.zip` | Shapefile de Copernicus EMS, zona interior (asset de la sección 6.5) |
+ 
 ## Cómo reproducir los resultados
 
 1. Abrid el [Code Editor de Earth Engine](https://code.earthengine.google.com/).
