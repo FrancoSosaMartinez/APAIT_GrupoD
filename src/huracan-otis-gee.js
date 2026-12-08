@@ -327,9 +327,9 @@ print('5. Superficie de vegetación dañada (ha):', haTotal);
 var LIMITE_MODERADO = 0.20;
 var LIMITE_FUERTE   = 0.35;
 
-// Clases de daño: 1 = leve (umbral-0.20), 2 = moderado (0.20-0.35), 3 = fuerte (0.35 o más).
-var claseDano = ee.Image(0)
-    .where(dNDVI.gt(umbralFinal), 1)
+// Clases de daño: 1 = leve (por debajo de 0.20), 2 = moderado (0.20-0.35), 3 = fuerte (0.35 o más).
+// Se parte de 1 para que todo píxel del mapa final tenga clase y las clases sumen la superficie total.
+var claseDano = ee.Image(1)
     .where(dNDVI.gte(LIMITE_MODERADO), 2)
     .where(dNDVI.gte(LIMITE_FUERTE), 3)
     .updateMask(danado).unmask(0).rename('clase').toByte().clip(aoi);
@@ -366,7 +366,7 @@ print('5. Hectáreas por clase de daño:', haClases);
 print(ui.Chart.feature.byFeature({features: haClases, xProperty: 'nombre', yProperties: ['ha']})
     .setChartType('ColumnChart')
     .setOptions({title: '5. Hectáreas por clase de daño', legend: {position: 'none'},
-        colors: ['f46d43'], vAxis: {title: 'ha'}}));
+        colors: ['f46d43'], vAxis: {title: 'ha', minValue: 0}}));
 
 // Superficie dañada por cobertura del suelo (WorldCover 2021, anterior al huracán).
 var nombresWC = {
@@ -642,5 +642,60 @@ print('7. Importancia de las variables:', ee.Dictionary(rf.explain()).get('impor
 
 
 // ===== 8. RESULTADO FINAL (S3_4 / sesion_3_4.js) =============================
-// TODO: mapa limpio con leyenda, título, sensor y fechas; cifra principal con
-//       desglose; exportación a GeoTIFF en EPSG:32614.
+
+// Mapa limpio para presentar: mapa base de satélite, composite POST de fondo y clases de daño.
+// No se usa Map.layers().reset(): se mantienen las capas de las secciones anteriores.
+// Para la figura final se desactivan en el panel Layers y se dejan solo las capas 8.
+Map.setOptions('SATELLITE');
+Map.centerObject(aoi, 11);
+Map.addLayer(post, {bands: ['B12', 'B8', 'B4'], min: 0, max: 0.4}, '8a. Composite POST (SWIR)', false);
+Map.addLayer(claseDano.selfMask(), {min: 0, max: 3, palette: PALETA_DANO}, '8b. Clases de daño');
+
+// Perímetro vectorial: convierte el mapa final de daño en polígonos (se dibuja antes de exportarlo).
+var perimetro = danado.selfMask().toInt().reduceToVectors({
+    geometry: aoi, scale: ESCALA, geometryType: 'polygon',
+    eightConnected: true, labelProperty: 'danado', maxPixels: 1e10, tileScale: 4
+});
+print('8. Nº de polígonos del perímetro:', perimetro.size());
+Map.addLayer(perimetro.style({color: '000000', fillColor: '00000000', width: 1}), {}, '8c. Perímetro');
+Map.addLayer(ee.Image().paint(aoi, 0, 2), {palette: ['ffff00']}, '8d. AOI', false);
+
+// Leyenda (abajo a la izquierda): un cuadrado de color por clase de daño y el perímetro.
+var leyenda = ui.Panel({style: {position: 'bottom-left', padding: '8px 12px'}});
+leyenda.add(ui.Label('Daño en la vegetación (dNDVI)', {fontWeight: 'bold', margin: '0 0 6px 0'}));
+NOMBRES_DANO.slice(1).forEach(function (nombre, i) {
+    leyenda.add(ui.Panel([
+        ui.Label('', {backgroundColor: '#' + PALETA_DANO[i + 1], padding: '8px', margin: '0 6px 4px 0'}),
+        ui.Label(nombre, {margin: '0 0 4px 0'})
+    ], ui.Panel.Layout.flow('horizontal')));
+});
+leyenda.add(ui.Panel([
+    ui.Label('', {border: '2px solid black', padding: '6px', margin: '0 6px 4px 0'}),
+    ui.Label('Perímetro', {margin: '0 0 4px 0'})
+], ui.Panel.Layout.flow('horizontal')));
+Map.add(leyenda);
+
+// Panel lateral con título, sensor y fechas, método, cifra principal y gráfico.
+var panel = ui.Panel({style: {width: '330px', padding: '10px'}});
+panel.add(ui.Label('Huracán Otis en Acapulco (octubre de 2023)',
+    {fontSize: '18px', fontWeight: 'bold'}));
+panel.add(ui.Label('Sentinel-2 L2A · pre ' + PRE.join(' a ') + ' · post ' + POST.join(' a ')));
+panel.add(ui.Label('Método: dNDVI, umbral de la bibliografía comparado con Otsu, limpieza morfológica y máscaras de agua y cobertura.',
+    {fontSize: '12px', color: '555555'}));
+
+var etiquetaArea = ui.Label('Calculando superficie...', {fontSize: '16px', color: 'a50026'});
+panel.add(etiquetaArea);
+
+// evaluate(): pide el valor al servidor SIN bloquear el navegador.
+// Se usa la superficie total de la sección 5, para que la cifra del panel sea la misma.
+haTotal.evaluate(function (v, error) {
+    etiquetaArea.setValue(error ? 'Error: ' + error
+        : 'Superficie de vegetación dañada: ' + Math.round(v).toLocaleString('es-ES') + ' ha');
+});
+
+// Gráfico de hectáreas por clase de daño (tabla de la sección 5).
+panel.add(ui.Chart.feature.byFeature({features: haClases, xProperty: 'nombre', yProperties: ['ha']})
+    .setChartType('ColumnChart')
+    .setOptions({title: 'Hectáreas por clase de daño', legend: {position: 'none'}, colors: ['f46d43'], vAxis: {minValue: 0}}));
+panel.add(ui.Label('APAIT · Grado en Ingeniería Informática · Grupo D', {fontSize: '11px', color: '888888'}));
+ui.root.insert(0, panel);
