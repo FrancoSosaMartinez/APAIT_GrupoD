@@ -410,10 +410,6 @@ Export.table.toDrive({collection: haWC, description: 'ha_por_cobertura',
 
 // ===== 6. VALIDACIÓN (S3_3 / sesion_3_3.js) ==================================
 
-// Para el huracán no hay un producto de referencia (tipo MODIS MCD64A1 en los
-// incendios), así que se valida solo con puntos fotointerpretados, como pide
-// el enunciado.
-
 // ----- 6.1 MAPA QUE SE VALIDA ----------------------------------------------
 
 // Composites en falso color NIR para fotointerpretar (vegetación sana en rojo)
