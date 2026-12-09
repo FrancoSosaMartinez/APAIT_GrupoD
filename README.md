@@ -13,14 +13,21 @@ Integrantes: ASIER RIOJA PERALES, CARLOS SÁNCHEZ HERRERO y FRANCO ALDAIR SOSA M
 | `data/copernicus/EMSR703/AOI02/EMSR703_AOI02.zip` | Shapefile de Copernicus EMS, zona interior (asset de la sección 6.5) |
  
 ## Cómo reproducir los resultados
-
+ 
 1. Abrid el [Code Editor de Earth Engine](https://code.earthengine.google.com/).
-2. Pegad cada script de `scripts/` en un script nuevo y pulsad **Run**, en este orden:
-
-| Orden | Script | Qué genera |
+2. Pegad `src/huracan-otis-gee.js` en un script nuevo y pulsad **Run**. Es un único script; las secciones se ejecutan en este orden:
+ 
+| Orden | Sección | Qué genera |
 | --- | --- | --- |
-| 1 |  | |
-| 2 |  | |
+| 1 | 0. Zona de estudio y parámetros | AOI (capa `0`) y parámetros |
+| 2 | 1. Datos | Nº de imágenes PRE y POST, fechas y % de nubes, composites (capas `1a`–`1d`) |
+| 3 | 2. Índices y diferencia | NDVI, NBR, dNDVI y dNBR (capas `2a`–`2f`) y sus estadísticos |
+| 4 | 3. Umbral | Histograma de dNDVI, umbral de Otsu frente al de la bibliografía (capas `3a`–`3c`) |
+| 5 | 4. Limpieza y máscaras | Moda 3x3, grupos < 1 ha, máscaras de agua y cobertura, mapa final (capas `4a`–`4i`) y gráfico por paso |
+| 6 | 5. Superficies | Hectáreas totales, por clase de daño, por cobertura y por celda de 2 km (capas `5a`–`5d`) y 2 CSV |
+| 7 | 6. Validación | Puntos fotointerpretados, matriz de confusión y métricas (capas `6a`–`6g`); comparación con Copernicus (`6h`, `6i`) |
+| 8 | 7. Mejoras | Random Forest y comparación con el umbral (capas `7a`, `7b`) |
+| 9 | 8. Resultado final | Mapa para presentar (capas `8a`–`8d`), leyenda, panel lateral y 4 exportaciones |
 
 ## Parámetros
 
