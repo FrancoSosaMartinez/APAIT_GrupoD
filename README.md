@@ -179,6 +179,15 @@ Para ejecutar la sección 6.5:
 
 ## Fuentes
 
+### NASA – Hurricane Otis (2023):
+
+NASA Global Precipitation Measurement Mission (2023). *Hurricane Otis Strikes Acapulco, Mexico, as a Powerful Category 5 Storm* (25/10/2023). https://gpm.nasa.gov/applications/weather/news/hurricane-otis-strikes-acapulco-mexico-powerful-category-5-storm
+
+### Associated Press – Evolución del huracán Otis (2023):
+
+Associated Press (2023). *Tropical Storm Otis strengthens to hurricane ahead of expected landfall near Mexico's Acapulco* (24/10/2023). https://www.independent.co.uk/news/ap-mexico-acapulco-national-hurricane-center-mexico-city-b2435329.html
+
+
 ### Umbral de daño:
 
 Zupan, M.; Oštir, K.; Potočnik Buhvald, A. (2025). *Windthrow Mapping with Sentinel-2 and PlanetScope in Triglav National Park: A Regional Case Study*. Remote Sensing, 17(21), 3568. https://doi.org/10.3390/rs17213568
@@ -186,6 +195,22 @@ Zupan, M.; Oštir, K.; Potočnik Buhvald, A. (2025). *Windthrow Mapping with Sen
 ### Producto de referencia:
 
 Copernicus Emergency Management Service (Rapid Mapping), activación EMSR703, huracán Otis en Acapulco. https://mapping.emergency.copernicus.eu/activations/EMSR703/
+
+### Imágenes satelitales:
+
+Sentinel-2 nivel 2A (ESA, programa Copernicus), accedido desde Google Earth Engine (`COPERNICUS/S2_SR_HARMONIZED`).
+
+### Máscara de nubes:
+
+Cloud Score+ para Sentinel-2 (Google), en Earth Engine (`GOOGLE/CLOUD_SCORE_PLUS/V1/S2_HARMONIZED`).
+
+### Cobertura del suelo:
+
+ESA WorldCover 10 m 2021 v200: Zanaga, D. et al. (2022). https://doi.org/10.5281/zenodo.7254221
+
+### Masas de agua:
+
+JRC Global Surface Water: Pekel, J.-F.; Cottam, A.; Gorelick, N.; Belward, A. S. (2016). *High-resolution mapping of global surface water and its long-term changes*. Nature, 540, 418–422. https://doi.org/10.1038/nature20584
 
 ### Código de referencia:
 
